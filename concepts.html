@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Concepts &mdash; Daddy Waggles</title>
+<link rel="stylesheet" href="/css/site.css">
+</head>
+<body>
+<header class="mast">
+  <h1><a href="/">Daddy Waggles</a></h1>
+  <nav>
+    <a href="/AlphaBoss/">Games</a>
+    <a href="/concepts.html" aria-current="page">Concepts</a>
+    <a href="/art.html">Art</a>
+  </nav>
+</header>
+
+<div class="page-head">
+  <h2>Concepts</h2>
+  <p>Comics and one-panel ideas. Click any panel to read it full size.</p>
+</div>
+
+<div class="grid" id="grid" data-manifest="/data/comics.json" data-dir="images/comics"></div>
+
+<footer>&copy; <span id="yr"></span> Allen Wagner</footer>
+<script>document.getElementById('yr').textContent=new Date().getFullYear()</script>
+<script src="/js/gallery.js"></script>
+</body>
+</html>
