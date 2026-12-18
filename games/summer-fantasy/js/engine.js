@@ -329,7 +329,9 @@ export class World {
     this.helixById = Object.fromEntries(this.helices.map(h => [h.id, h]));
     this.funnels = layout.funnels;
     this.solids = layout.solids;
-    this.lift = new Lift(layout.lift);
+    this.lift = layout.lift ? new Lift(layout.lift) : null;
+    // ball drops: where balls come back in when there is no lift queue
+    this.spawns = (layout.spawns || []).map(s => ({ ...s, t: 0 }));
     this.bounds = layout.bounds;
     this.balls = [];
     this.events = [];
@@ -349,6 +351,11 @@ export class World {
     // links may name the junction by position: {type:'link', to, at:[x, y]}
     for (const r of this.rails) for (const e of [r.start, r.end]) {
       if (e.type === 'link' && e.at) e.s = this.railById[e.to].nearest(e.at[0], e.at[1]);
+    }
+    // a coil may let out onto the middle of a rail
+    for (const h of this.helices) {
+      const ex = h.exit, r = ex && this.railById[ex.rail];
+      if (r && ex.at) ex.s = r.nearest(ex.at[0], ex.at[1]);
     }
     this._tmp = [0, 0, 0, 0];
     this._best = new Float64Array(this.rails.length);
@@ -410,12 +417,13 @@ export class World {
   step(dt) {
     this.time += dt;
     const ev = this.events;
-    this.lift.update(dt);
-    this.pickup();
+    if (this.lift) { this.lift.update(dt); this.pickup(); }
+    if (this.spawns.length) this.spawnStep(dt);
     for (const r of this.rotors) r.step(dt, ev);
     for (const b of this.balls) {
       if (b.ignoreT > 0) { b.ignoreT -= dt; if (b.ignoreT <= 0) b.ignore = null; }
       if (b.state === 'rail') this.stepRail(b, dt);
+      else if (b.state === 'wait') continue;
       else if (b.state === 'helix') this.stepHelix(b, dt);
       else if (b.state === 'held') this.stepHeld(b, dt);
       else this.stepFree(b, dt);
@@ -432,6 +440,7 @@ export class World {
   pickup() {
     const L = this.lift;
     const q = this.railById[L.pickup];
+    if (!q) return;
     let lead = null;
     for (const b of this.balls) if (b.state === 'rail' && b.rail === q && b.s > q.L - 4 && (!lead || b.s > lead.s)) lead = b;
     // only a ball that has come to rest against the end; one still rolling in
@@ -534,7 +543,9 @@ export class World {
       const s2 = end.s != null ? (end.s === 'end' ? to.L : end.s) : (dir > 0 ? 0 : to.L);
       const [j] = to.idx(s2);
       const dot = r.tx[i] * to.tx[j] + r.ty[i] * to.ty[j];
-      const v2 = Math.abs(b.v) * (end.s === 'end' ? -1 : 1) * Math.max(0.6, Math.abs(dot));
+      // links the editor made go whichever way the two rails line up
+      const sgn = end.auto ? ((b.v >= 0 ? 1 : -1) * dot >= 0 ? 1 : -1) : (end.s === 'end' ? -1 : 1);
+      const v2 = Math.abs(b.v) * sgn * Math.max(0.6, Math.abs(dot));
       this.attach(b, to, s2, v2);
       this.route('link:' + to.id, b);
       return;
@@ -568,12 +579,25 @@ export class World {
     b.u += (b.u < 0.04 ? target * 1.6 : target) * dt;
     b.v = target * h.len; // path speed, read by the sound engine
     if (b.u >= 1) {
-      const ex = h.exit;
+      const ex = h.exit || {};
       const rail = this.railById[ex.rail];
       h.point(1, this._tmp);
+      if (!rail) {
+        // nothing under the coil: the ball just drops out of the bottom
+        b.state = 'free'; b.helix = null; b.x = this._tmp[0]; b.y = this._tmp[1];
+        b.vx = 0; b.vy = 120; b.w = 0; b.z = 0;
+        this.events.push({ type: 'exit', helix: h.id, x: b.x, y: b.y });
+        return;
+      }
       const s = ex.s === 'end' ? rail.L : (ex.s || 0);
       const j = ex.jitter ? 1 + (this.rand() * 2 - 1) * ex.jitter : 1;
-      this.attach(b, rail, s, ex.speed * j);
+      let sp = (ex.speed || 110) * j;
+      if (ex.auto) {
+        // roll off downhill, and never straight into the near end
+        const [i] = rail.idx(s);
+        sp *= s > rail.L - 6 ? -1 : s < 6 ? 1 : rail.ty[i] >= 0 ? 1 : -1;
+      }
+      this.attach(b, rail, s, sp);
       this.events.push({ type: 'exit', helix: h.id, x: b.x, y: b.y });
       b.z = 0;
       return;
@@ -610,12 +634,12 @@ export class World {
     const ax = f.base[0] - b.x;
     b.vx += ax * f.pull * dt;
     b.funnelT += dt;
-    if (b.funnelT > 0.05 && this.rand() < dt * 18) {
+    if (!f.silent && b.funnelT > 0.05 && this.rand() < dt * 18) {
       this.events.push({ type: 'twang', funnel: f.id, x: b.x, y: b.y, speed: Math.hypot(b.vx, b.vy), prong: (this.rand() * f.prongs) | 0 });
     }
     const dy = f.base[1] - b.y;
     if (Math.hypot(ax, dy) < f.throat || (b.y > f.base[1] - 6)) {
-      this.events.push({ type: 'catch', funnel: f.id, x: b.x, y: b.y, speed: Math.hypot(b.vx, b.vy) });
+      this.events.push({ type: 'catch', funnel: f.id, x: b.x, y: b.y, speed: Math.hypot(b.vx, b.vy), quiet: !!f.silent });
       this.route('catch:' + f.id, b);
       this.enterHelix(b, this.helixById[f.helix], 0);
     }
@@ -637,7 +661,7 @@ export class World {
     if (!b.funnel) {
       for (const f of this.funnels) if (this.inFunnel(f, b.x, b.y) && b.vy > -50) {
         b.funnel = f; b.funnelT = 0;
-        this.events.push({ type: 'twang', funnel: f.id, x: b.x, y: b.y, speed: Math.hypot(b.vx, b.vy), prong: (this.rand() * f.prongs) | 0 });
+        if (!f.silent) this.events.push({ type: 'twang', funnel: f.id, x: b.x, y: b.y, speed: Math.hypot(b.vx, b.vy), prong: (this.rand() * f.prongs) | 0 });
         break;
       }
     }
@@ -662,7 +686,7 @@ export class World {
     }
     // lift: pins, chain strand, guide
     const L = this.lift;
-    if (b.x > L.top[0] - L.R - L.pinLen - 30) {
+    if (L && b.x > L.top[0] - L.R - L.pinLen - 30) {
       for (const p of L.pins) {
         if (Math.abs(p.ay - b.y) > 60) continue;
         this.segContact(b, p.ax, p.ay, p.bx, p.by, 2, L.pinMat, null, p.vx, p.vy);
@@ -802,10 +826,10 @@ export class World {
     const D = 2 * BALL_R, D2 = D * D;
     for (let i = 0; i < B.length; i++) {
       const a = B[i];
-      if (a.state === 'held') continue;
+      if (a.state === 'held' || a.state === 'wait') continue;
       for (let j = i + 1; j < B.length; j++) {
         const c = B[j];
-        if (c.state === 'held') continue;
+        if (c.state === 'held' || c.state === 'wait') continue;
         const dx = c.x - a.x, dy = c.y - a.y;
         if (dx > D || dx < -D || dy > D || dy < -D) continue;
         const d2 = dx * dx + dy * dy;
@@ -929,7 +953,7 @@ export class World {
   watchdog(dt) {
     const bd = this.bounds;
     for (const b of this.balls) {
-      if (b.state === 'held') { b.still = 0; continue; }
+      if (b.state === 'held' || b.state === 'wait') { b.still = 0; continue; }
       if (b.x < bd[0] || b.x > bd[2] || b.y > bd[3] || b.y < bd[1] - 200) {
         this.stats.lost++; this.respawn(b); continue;
       }
@@ -951,12 +975,14 @@ export class World {
   }
   onLift(b) {
     const L = this.lift;
+    if (!L) return false;
     return b.x > L.guide.x && b.x < L.top[0] - L.R && b.y < L.bottom[1] && b.y > L.top[1] - 40;
   }
 
   // start-up: balls riding the lift, the rest waiting in the return queue
   populate(n) {
     const L = this.lift;
+    if (!L || this.spawns.length) { for (let k = 0; k < n; k++) this.respawn(this.addBall(0, 0)); return; }
     const x = L.top[0] - L.R - 3 - BALL_R;
     const pins = L.pins.filter(p => p.u > 30 && p.u < L.L1 - 70).sort((a, c) => c.ay - a.ay);
     let k = 0;
@@ -966,7 +992,7 @@ export class World {
       b.vy = -L.speed; k++;
     }
     const q = this.railById[this.layout.respawnRail];
-    let s = q.L;
+    let s = q ? q.L : 0;
     while (k < n && s > 2 * BALL_R) {
       const b = this.addBall(0, 0);
       this.attach(b, q, s, 0);
@@ -978,6 +1004,7 @@ export class World {
   respawn(b) {
     b.still = 0; b.funnel = null; b.helix = null; b.ignore = null;
     const q = this.railById[this.layout.respawnRail];
+    if (this.spawns.length || !q) { this.park(b); return; }
     // find a free spot on the return rail, from the far end backwards
     const taken = this.balls.filter(o => o !== b && o.state === 'rail' && o.rail === q).map(o => o.s).sort((a, c) => a - c);
     let s = 40;
@@ -985,6 +1012,38 @@ export class World {
     this.attach(b, q, Math.min(s, q.L), 60);
   }
 }
+
+// ---------------------------------------------------------------- ball drops
+
+World.prototype.park = function (b) {
+  // wait, out of sight, at the ball drop with the shortest line
+  let best = null, bn = 1e9;
+  for (const sp of this.spawns) {
+    const n = this.balls.reduce((k, o) => k + (o.state === 'wait' && o.spawn === sp.id ? 1 : 0), 0);
+    if (n < bn) { bn = n; best = sp; }
+  }
+  b.state = 'wait'; b.spawn = best ? best.id : null; b.waitT = this.time;
+  b.rail = null; b.helix = null; b.funnel = null; b.hold = null;
+  b.vx = 0; b.vy = 0; b.v = 0; b.w = 0; b.z = 0;
+  if (best) { b.x = best.x; b.y = best.y; }
+};
+
+World.prototype.spawnStep = function (dt) {
+  for (const sp of this.spawns) {
+    sp.t -= dt;
+    if (sp.t > 0) continue;
+    let b = null;
+    for (const o of this.balls) if (o.state === 'wait' && o.spawn === sp.id && (!b || o.waitT < b.waitT)) b = o;
+    if (!b) continue;
+    // let the last one clear the mouth first
+    let clear = true;
+    for (const o of this.balls) if (o.state !== 'wait' && Math.abs(o.x - sp.x) < 2 * BALL_R + 2 && Math.abs(o.y - sp.y) < 2 * BALL_R + 2) { clear = false; break; }
+    if (!clear) continue;
+    b.state = 'free'; b.x = sp.x; b.y = sp.y; b.vx = (this.rand() - 0.5) * 12; b.vy = 30; b.still = 0;
+    sp.t = sp.every || 1.2;
+    this.events.push({ type: 'spawn', x: sp.x, y: sp.y });
+  }
+};
 
 export function mulberry32(a) {
   return function () {

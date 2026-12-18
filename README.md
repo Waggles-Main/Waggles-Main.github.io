@@ -31,9 +31,11 @@ deliberate). GitHub Pages serves these files exactly as they are.
 `/games/` lists every game. Add a `.door` there for a new one.
 
 `/games/summer-fantasy/` is a playable ball machine after George Rhoads'
-*Summer Fantasy*: vanilla ES modules, Canvas 2D, Web Audio, no build step and
-no sound files. Its physics has a headless stress test:
-`node games/summer-fantasy/test/stress.mjs --minutes 10` must print PASS.
+*Summer Fantasy*, with a Build mode for editing it or making your own:
+vanilla ES modules, Canvas 2D, Web Audio, no build step and no sound files.
+Its physics has a headless stress test:
+`node games/summer-fantasy/test/stress.mjs --minutes 10` must print PASS, and
+`node games/summer-fantasy/test/scene.mjs` checks the editor's part system.
 
 `/AlphaBoss/` is a separate repository (`Waggles-Main/AlphaBoss`) and GitHub
 Pages serves it at that path automatically once this repo owns the domain.

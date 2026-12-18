@@ -192,6 +192,7 @@ export function makeLayout(tune = {}) {
     vis: { arm: [[132, 322], [256, 284]], hook: [[222, 294], [223, 277], [237, 263], [208, 246]],
       rod: [[176, 306], [200, 186]], striker: [204, 178, 9], block: [127, 306, 16, 12], block2: [128, 320, 14, 6] },
     bell: { c: [165, 183], r: 33, side: 'min' },
+    sound: { kind: 'bell', note: 86, side: 'min' },   // D6
   });
 
   // chime: the ball lands on the left arm, runs into the sickle, tips the arm
@@ -214,6 +215,7 @@ export function makeLayout(tune = {}) {
     vis: { arm: [[674, 282], [790, 304]], sickle: [[703, 290], [703, 268], [688, 262], [705, 240], [730, 227]],
       cw: [790, 303, 9], rod: [[766, 310], [786, 498]], hammer: [787, 505, 9.5] },
     chime: { x0: 735, x1: 755, y0: 340, y1: 555, side: 'max' },
+    sound: { kind: 'chime', note: 76, side: 'max' },  // E5
   });
 
   // lower bell: the ball rolls down the arm into the hook, tips it, rolls off
@@ -235,6 +237,7 @@ export function makeLayout(tune = {}) {
     vis: { arm: [[762, 846], [866, 831]], hook: [[838, 834], [838, 811], [857, 808], [830, 775]],
       rod: [[757, 842], [643, 758]], striker: [636, 752, 12] },
     bell: { c: [630, 793], r: 30, side: 'min' },
+    sound: { kind: 'bell', note: 81, side: 'min' },   // A5
   });
 
   // the gate at the left end of the cradle: diamond stop on a hanging arm
@@ -249,7 +252,8 @@ export function makeLayout(tune = {}) {
     shapes: [],
     reach: 0,
     vis: { diamond: [272, 430, 17], arcC: [306, 466], arcR: 36, hoop: [408, 431, 8, 21],
-      flick: [[380, 382], [400, 392], [418, 415]] },
+      flick: [[380, 382], [400, 392], [418, 415]], bar: [[342, 466], [440, 470]] },
+    sound: { kind: 'clunk' },
   });
 
   // ---------------------------------------------------------- coils

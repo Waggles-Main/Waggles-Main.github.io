@@ -1,56 +1,146 @@
-// Summer Fantasy: boot straight into the running sculpture.
+// Summer Fantasy: boot straight into the running sculpture, and let anyone
+// pull it apart and build their own in Build mode.
 
 import { World, BALL_R, DT } from './engine.js';
-import { makeLayout } from './layout.js';
 import { Renderer, PALETTES } from './render.js';
+import { StudioRenderer } from './studio.js';
 import { Sound } from './audio.js';
+import { compile, PRESETS, deserialize } from './scene.js';
+import { Editor } from './editor.js';
 
 const q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
 
-// ---------------------------------------------------------------- world
-
-const layout = makeLayout();
-let world, renderer;
+const SF_PARTS = JSON.stringify(PRESETS.summer().parts);
+const MAX_BALLS = 40;
 const sound = new Sound();
-const START_BALLS = 24;
-const MIN_BALLS = 6, MAX_BALLS = 40;   // below about 4 the cradle gate parks them all and the machine stops
 
-function boot(n) {
-  world = new World(layout, { seed: (Math.random() * 1e9) | 0 });
-  world.populate(n);
-  // run it for a while first, so it opens mid-performance rather than at a standstill
-  for (let k = 0; k < 22 / DT; k++) { world.step(DT); world.events.length = 0; }
-  if (renderer) { renderer.world = world; }
-  else renderer = new Renderer(world, layout, PALETTES[q.get('pal')] ? q.get('pal') : 'summer');
-  follow = null; held = null;
-  $('count').textContent = world.balls.length;
+// ---------------------------------------------------------------- app state
+
+const app = {
+  scene: null, layout: null, world: null, renderer: null,
+  mode: 'play',
+  look: store.get('sf.look') === 'gallery' ? 'gallery' : 'studio',
+  palette: PALETTES[q.get('pal')] ? q.get('pal') : store.get('sf.palette') === 'winter' ? 'winter' : 'summer',
+  playing: true, speed: 1,
+  follow: null, held: null,
+  dirty: false,
+  store,
+};
+const view = { s: 1, cx: 868, cy: 580, W: 1, H: 1, dpr: 1, busy: false };
+app.view = view;
+
+const forCompile = s => (s.hideFrame ? { ...s, parts: s.parts.filter(p => p.type !== 'frame') } : s);
+const pristine = () => !app.scene.hideFrame && JSON.stringify(app.scene.parts) === SF_PARTS;
+const minBalls = () => app.scene.minBalls ?? 1;
+
+function makeRenderer() {
+  const gallery = app.mode === 'play' && app.look === 'gallery' && pristine();
+  if (gallery) {
+    if (!(app.renderer instanceof Renderer)) app.renderer = new Renderer(app.world, app.layout, app.palette);
+    else app.renderer.world = app.world;
+  } else if (app.renderer instanceof StudioRenderer) app.renderer.setWorld(app.world, app.layout);
+  else app.renderer = new StudioRenderer(app.world, app.layout, app.palette);
 }
+
+// a fresh machine: new world, balls, a short run-in so it opens mid-performance
+function load(scene, { balls, warm } = {}) {
+  app.scene = scene;
+  app.layout = compile(forCompile(scene));
+  const w = new World(app.layout, { seed: (Math.random() * 1e9) | 0 });
+  w.populate(Math.max(minBalls(), Math.min(MAX_BALLS, balls ?? scene.balls ?? 8)));
+  const secs = warm ?? (scene.origin === 'summer' ? 22 : 3);
+  for (let k = 0; k < secs / DT; k++) { w.step(DT); w.events.length = 0; }
+  app.world = w; app.follow = null; app.held = null;
+  makeRenderer();
+  editor.resetHistory();
+  $('name').textContent = scene.name || 'My machine';
+  $('sub').textContent = scene.origin === 'summer' ? 'After George Rhoads' : 'Built by you';
+  document.title = `${scene.name || 'My machine'} — Daddy Waggles`;
+  syncCount(); syncWarn();
+  target = fitView();
+}
+
+// the machine changed under the balls: rebuild, carrying every ball across
+function rebuild() {
+  let layout;
+  try { layout = compile(forCompile(app.scene)); }
+  catch (err) {
+    console.error(err);
+    toast('That change broke the machine, so it was undone');
+    editor.hi = Math.max(0, editor.hi); editor.restore();
+    return;
+  }
+  const old = app.world, w = new World(layout, { seed: (Math.random() * 1e9) | 0 });
+  transfer(old, w);
+  app.layout = layout; app.world = w;
+  makeRenderer();
+  syncWarn();
+}
+
+function transfer(old, w) {
+  const map = new Map();
+  for (const b of old.balls) {
+    const n = w.addBall(b.x, b.y);
+    for (const k of ['id', 'vx', 'vy', 'w', 'z', 'still', 'funnelT', 'lastHarp', 'trail', 'u', 'v', 'hx0', 'hy0', 'waitT', 'spawn']) if (b[k] !== undefined) n[k] = b[k];
+    map.set(b, n);
+    if (b.state === 'rail') {
+      const r = w.railById[b.rail.id];
+      if (r) w.attach(n, r, (b.s / b.rail.L) * r.L, b.v);
+      else { n.state = 'free'; n.vx = 0; n.vy = 0; }
+    } else if (b.state === 'helix') {
+      const h = w.helixById[b.helix.id];
+      if (h) { n.state = 'helix'; n.helix = h; }
+      else { n.state = 'free'; n.vx = 0; n.vy = 0; }
+    } else if (b.state === 'held') {
+      n.state = 'held'; n.hold = { ...b.hold };
+    } else if (b.state === 'wait') {
+      if (w.spawns.length) w.park(n); else w.respawn(n);
+    } else {
+      n.state = 'free';
+      if (b.funnel) n.funnel = w.funnels.find(f => f.id === b.funnel.id) || null;
+    }
+  }
+  for (const r of w.rotors) { const o = old.rotorById[r.id]; if (o) { r.theta = o.theta; r.omega = o.omega; r.transform(); } }
+  if (w.lift && old.lift) { w.lift.offset = old.lift.offset % w.lift.Lc; w.lift.update(0); }
+  for (const s of w.spawns) { const o = old.spawns.find(x => x.id === s.id); if (o) s.t = o.t; }
+  w.time = old.time; w._acc = old._acc;
+  w.stats = old.stats;
+  app.follow = map.get(app.follow) || null;
+  app.held = map.get(app.held) || null;
+}
+
+app.markDirty = () => { app.dirty = true; };
+app.saved = () => {
+  if (!pristine()) store.set('sf.mine', JSON.stringify(app.scene));
+  syncMenu();
+};
 
 // ---------------------------------------------------------------- view
 
 const canvas = $('c');
 const ctx = canvas.getContext('2d', { alpha: false });
-const view = { s: 1, cx: 868, cy: 580, W: 1, H: 1, dpr: 1, busy: false };
-const FIT = [70, 62, 1700, 1105];
 let target = null;            // camera animation target {s, cx, cy}
-let follow = null;            // ball the camera follows
-let held = null;              // ball being dragged
 let lastGesture = 0;
 
 function insets() {
   const top = $('top').getBoundingClientRect().bottom + 6;
-  const bar = $('bar').getBoundingClientRect();
-  return { top, bottom: innerHeight - bar.top + 6 };
+  const dock = (app.mode === 'build' ? $('build-dock') : $('play-dock')).getBoundingClientRect();
+  return { top, bottom: innerHeight - dock.top + 6 };
 }
 function fitView() {
+  const F = app.layout ? app.layout.fit : [70, 62, 1700, 1105];
   const { top, bottom } = insets();
   const W = view.W, H = Math.max(120, view.H - top - bottom);
-  const s = Math.min(W / (FIT[2] - FIT[0]), H / (FIT[3] - FIT[1]));
-  const cy = (FIT[1] + FIT[3]) / 2 - ((top - bottom) / 2) / s;
-  return { s, cx: (FIT[0] + FIT[2]) / 2, cy };
+  const s = Math.min(W / (F[2] - F[0]), H / (F[3] - F[1]));
+  const cy = (F[1] + F[3]) / 2 - ((top - bottom) / 2) / s;
+  return { s, cx: (F[0] + F[2]) / 2, cy };
 }
-const minS = () => fitView().s * 0.7;
+const minS = () => fitView().s * (app.mode === 'build' ? 0.3 : 0.7);
 const maxS = () => Math.max(fitView().s * 9, 5);
 
 function resize() {
@@ -63,8 +153,9 @@ function resize() {
 }
 function clampView() {
   view.s = Math.min(maxS(), Math.max(minS(), view.s));
-  view.cx = Math.min(1737, Math.max(0, view.cx));
-  view.cy = Math.min(1158, Math.max(0, view.cy));
+  const b = app.layout ? app.layout.bounds : [0, 0, 1737, 1158], m = app.mode === 'build' ? 600 : 0;
+  view.cx = Math.min(b[2] + m, Math.max(b[0] - m, view.cx));
+  view.cy = Math.min(b[3] + m, Math.max(b[1] - m, view.cy));
 }
 const toWorld = (x, y) => [view.cx + (x - view.W / 2) / view.s, view.cy + (y - view.H / 2) / view.s];
 function zoomAt(sx, sy, k) {
@@ -76,6 +167,54 @@ function zoomAt(sx, sy, k) {
   target = null; lastGesture = performance.now();
 }
 
+// ---------------------------------------------------------------- editor + UI helpers
+
+app.readout = (text, sx, sy) => {
+  const r = $('readout');
+  if (!text) { r.hidden = true; return; }
+  r.textContent = text; r.hidden = false;
+  r.style.left = Math.min(view.W - 80, Math.max(80, sx)) + 'px';
+  r.style.top = Math.max(70, sy - 64) + 'px';
+};
+let toastT = 0;
+function toast(msg, action, fn) {
+  const t = $('toast');
+  t.innerHTML = '';
+  const span = document.createElement('span'); span.textContent = msg; t.appendChild(span);
+  if (action) {
+    const b = document.createElement('button'); b.textContent = action;
+    b.onclick = () => { fn(); t.classList.remove('show'); };
+    t.appendChild(b);
+  }
+  t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), action ? 5000 : 2600);
+}
+app.toast = toast;
+
+app.openSheet = id => {
+  for (const s of document.querySelectorAll('.sheet')) if (s.id !== id) s.hidden = true;
+  $(id).hidden = false;
+  // the inspector sits beside the machine so you can watch what you change
+  $('scrim').hidden = id === 'sheet-inspect';
+  $('selbar').hidden = true;
+  if (id === 'sheet-menu') syncMenu();
+};
+app.closeSheets = () => {
+  for (const s of document.querySelectorAll('.sheet')) s.hidden = true;
+  $('scrim').hidden = true;
+  if (editor.sel && app.mode === 'build') $('selbar').hidden = false;
+};
+app.preview = p => {
+  if (!p || !p.rotor || !p.rotor.sound) return;
+  sound.unlock();
+  const d = p.rotor, n = d.sound.note;
+  if (d.sound.kind === 'bell' && d.bell) { sound.tap({ what: 'bell', note: n, id: p.id + ':try', x: d.bell.c[0], y: d.bell.c[1] }); app.renderer.event && app.renderer.event({ type: 'tap', what: 'bell', note: n, id: p.id, x: d.bell.c[0], y: d.bell.c[1] }); }
+  if (d.sound.kind === 'chime' && d.chime) { const c = d.chime; sound.tap({ what: 'chime', note: n, id: p.id + ':try', x: (c.x0 + c.x1) / 2, y: c.y0 }); }
+};
+
+const editor = new Editor(app);
+app.editor = editor;
+
 // ---------------------------------------------------------------- input
 
 const pointers = new Map();
@@ -84,7 +223,8 @@ let gesture = null;
 function ballAt(wx, wy) {
   const tol = Math.max(BALL_R + 6, 22 / view.s);
   let best = null, bd = tol;
-  for (const b of world.balls) {
+  for (const b of app.world.balls) {
+    if (b.state === 'wait') continue;
     const d = Math.hypot(b.x - wx, b.y - wy);
     if (d < bd) { bd = d; best = b; }
   }
@@ -93,11 +233,11 @@ function ballAt(wx, wy) {
 function grab(b, wx, wy) {
   b.state = 'held'; b.rail = null; b.helix = null; b.funnel = null; b.z = 0;
   b.hold = { x: wx, y: wy };
-  held = b;
+  app.held = b;
 }
 function release() {
-  if (!held) return;
-  const b = held; held = null;
+  if (!app.held) return;
+  const b = app.held; app.held = null;
   const sp = Math.hypot(b.vx, b.vy), cap = 2600;
   if (sp > cap) { b.vx *= cap / sp; b.vy *= cap / sp; }
   b.state = 'free'; b.hold = null; b.still = 0;
@@ -109,18 +249,23 @@ canvas.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 1) {
     const [wx, wy] = toWorld(e.clientX, e.clientY);
-    gesture = { kind: 'press', x0: e.clientX, y0: e.clientY, t0: performance.now(), ball: ballAt(wx, wy), cx: view.cx, cy: view.cy };
+    if (app.mode === 'build' && editor.down(wx, wy, e.clientX, e.clientY, e.pointerType === 'touch')) { gesture = { kind: 'edit' }; return; }
+    gesture = { kind: 'press', x0: e.clientX, y0: e.clientY, t0: performance.now(), ball: app.mode === 'play' ? ballAt(wx, wy) : null, cx: view.cx, cy: view.cy };
   } else if (pointers.size === 2) {
-    release();
+    release(); editor.cancel();
     const [a, b] = [...pointers.values()];
     gesture = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y), s0: view.s, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
-    follow = null;
+    app.follow = null;
   }
 });
 canvas.addEventListener('pointermove', e => {
-  if (!pointers.has(e.pointerId)) return;
+  if (!pointers.has(e.pointerId)) {
+    if (app.mode === 'build' && e.pointerType === 'mouse') canvas.style.cursor = editor.hit(...toWorld(e.clientX, e.clientY)) ? 'pointer' : '';
+    return;
+  }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (!gesture) return;
+  if (gesture.kind === 'edit') { const [wx, wy] = toWorld(e.clientX, e.clientY); editor.move(wx, wy, e.clientX, e.clientY); return; }
   if (gesture.kind === 'pinch' && pointers.size >= 2) {
     const [a, b] = [...pointers.values()];
     const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
@@ -131,10 +276,10 @@ canvas.addEventListener('pointermove', e => {
   }
   const dx = e.clientX - gesture.x0, dy = e.clientY - gesture.y0;
   if (gesture.kind === 'press' && Math.hypot(dx, dy) > 7) {
-    if (gesture.ball) { gesture.kind = 'drag'; follow = null; grab(gesture.ball, ...toWorld(e.clientX, e.clientY)); }
-    else { gesture.kind = 'pan'; follow = null; target = null; }
+    if (gesture.ball) { gesture.kind = 'drag'; app.follow = null; grab(gesture.ball, ...toWorld(e.clientX, e.clientY)); }
+    else { gesture.kind = 'pan'; app.follow = null; target = null; }
   }
-  if (gesture.kind === 'drag' && held) { const [wx, wy] = toWorld(e.clientX, e.clientY); held.hold.x = wx; held.hold.y = wy; }
+  if (gesture.kind === 'drag' && app.held) { const [wx, wy] = toWorld(e.clientX, e.clientY); app.held.hold.x = wx; app.held.hold.y = wy; }
   if (gesture.kind === 'pan') {
     view.cx = gesture.cx - dx / view.s; view.cy = gesture.cy - dy / view.s; clampView(); lastGesture = performance.now();
   }
@@ -142,6 +287,7 @@ canvas.addEventListener('pointermove', e => {
 function up(e) {
   if (!pointers.has(e.pointerId)) return;
   pointers.delete(e.pointerId);
+  if (gesture && gesture.kind === 'edit') editor.up();
   if (gesture && gesture.kind === 'press' && performance.now() - gesture.t0 < 450) tap(gesture);
   if (gesture && gesture.kind === 'drag') release();
   if (pointers.size === 0) gesture = null;
@@ -158,88 +304,191 @@ canvas.addEventListener('wheel', e => {
   const k = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0016));
   zoomAt(e.clientX, e.clientY, k);
 }, { passive: false });
-canvas.addEventListener('dblclick', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, 2); });
+canvas.addEventListener('dblclick', e => { e.preventDefault(); if (app.mode === 'play') zoomAt(e.clientX, e.clientY, 2); });
 
 function tap(g) {
+  if (app.mode === 'build') { editor.select(null); return; }
   const [wx, wy] = toWorld(g.x0, g.y0);
   if (g.ball) {
-    follow = follow === g.ball ? null : g.ball;
-    if (follow) { const fit = fitView().s; if (view.s < fit * 2.2) target = { s: fit * 2.6 }; }
+    app.follow = app.follow === g.ball ? null : g.ball;
+    if (app.follow) { const fit = fitView().s; if (view.s < fit * 2.2) target = { s: fit * 2.6 }; }
     return;
   }
-  const inst = renderer.instrumentAt(wx, wy);
-  if (inst) { renderer.event({ type: 'tap', ...inst }); sound.tap(inst); return; }
+  const inst = app.renderer.instrumentAt(wx, wy);
+  if (inst) { app.renderer.event({ type: 'tap', ...inst }); sound.tap(inst); return; }
   // give a pendulum a shove
-  for (const r of world.rotors) {
+  for (const r of app.world.rotors) {
     if (r.def.kind !== 'pendulum') continue;
     const c = r.world(r.def.vis.disc[0], r.def.vis.disc[1], [0, 0]);
     if (Math.hypot(wx - c[0], wy - c[1]) < r.def.vis.discR + 6) { r.omega += (wx < c[0] ? 1 : -1) * 2.2; return; }
   }
-  follow = null;
+  app.follow = null;
+}
+
+// ---------------------------------------------------------------- modes
+
+function setMode(m) {
+  if (m === app.mode) return;
+  app.mode = m;
+  document.body.dataset.mode = m;
+  for (const b of document.querySelectorAll('#mode button')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
+  $('play-dock').hidden = m !== 'play';
+  $('build-dock').hidden = m !== 'build';
+  app.closeSheets(); hideHint();
+  release(); app.follow = null;
+  if (m === 'play') { editor.select(null); $('selbar').hidden = true; }
+  else if (!store.get('sf.built')) { store.set('sf.built', '1'); toast('Drag a part to move it. Pull its dots to reshape it.'); }
+  makeRenderer(); syncWarn(); syncMenu(); syncPlay();
+}
+for (const b of document.querySelectorAll('#mode button')) b.onclick = () => setMode(b.dataset.mode);
+
+function syncWarn() {
+  const none = !app.layout.lift && !app.layout.spawns.length;
+  $('warn').hidden = !(none && app.mode === 'build');
 }
 
 // ---------------------------------------------------------------- controls
 
-let playing = true, speed = 1;
 const SPEEDS = [0.5, 1, 2];
-
-$('play').onclick = () => {
-  playing = !playing;
-  $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
-  $('play').classList.toggle('paused', !playing);
-  sound.setPaused(!playing);
-};
+function syncPlay() {
+  for (const id of ['play', 'sim']) {
+    $(id).setAttribute('aria-label', app.playing ? 'Pause' : 'Play');
+    $(id).classList.toggle('paused', !app.playing);
+  }
+}
+function togglePlay() { app.playing = !app.playing; sound.setPaused(!app.playing); syncPlay(); }
+$('play').onclick = togglePlay;
+$('sim').onclick = togglePlay;
 $('speed').onclick = () => {
-  speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
-  $('speed').textContent = (speed === 0.5 ? '½' : speed) + '×';
+  app.speed = SPEEDS[(SPEEDS.indexOf(app.speed) + 1) % SPEEDS.length];
+  $('speed').textContent = (app.speed === 0.5 ? '½' : app.speed) + '×';
 };
+function syncCount() { $('count').textContent = app.world.balls.length; }
 $('less').onclick = () => {
-  if (world.balls.length <= MIN_BALLS) return;
-  // take one from the back of the queue if there is one, else the last one
-  const qr = world.railById[layout.respawnRail];
-  let pick = null;
-  for (const b of world.balls) if (b !== follow && b !== held && b.state === 'rail' && b.rail === qr && (!pick || b.s < pick.s)) pick = b;
-  if (!pick) pick = world.balls.find(b => b !== follow && b !== held) || world.balls[world.balls.length - 1];
-  world.balls.splice(world.balls.indexOf(pick), 1);
-  if (follow === pick) follow = null;
-  $('count').textContent = world.balls.length;
+  const w = app.world;
+  if (w.balls.length <= minBalls()) return;
+  // a waiting ball first, then the back of the lift queue, then any
+  const qr = w.railById[app.layout.respawnRail];
+  let pick = w.balls.find(b => b.state === 'wait') || null;
+  if (!pick) for (const b of w.balls) if (b !== app.follow && b !== app.held && b.state === 'rail' && b.rail === qr && (!pick || b.s < pick.s)) pick = b;
+  if (!pick) pick = w.balls.find(b => b !== app.follow && b !== app.held) || w.balls[w.balls.length - 1];
+  w.balls.splice(w.balls.indexOf(pick), 1);
+  if (app.follow === pick) app.follow = null;
+  syncCount();
 };
 $('more').onclick = () => {
-  if (world.balls.length >= MAX_BALLS) return;
-  const b = world.addBall(0, 0);
-  b.id = Math.max(...world.balls.map(o => o.id)) + 1;
-  world.respawn(b);
-  $('count').textContent = world.balls.length;
+  const w = app.world;
+  if (w.balls.length >= MAX_BALLS) return;
+  const b = w.addBall(0, 0);
+  b.id = Math.max(0, ...w.balls.map(o => o.id)) + 1;
+  w.respawn(b);
+  syncCount();
 };
-$('palette').onclick = () => {
-  const next = renderer.paletteName === 'summer' ? 'winter' : 'summer';
-  renderer.setPalette(next);
-  $('palette').textContent = PALETTES[next === 'summer' ? 'winter' : 'summer'].name;
-};
-$('sound').onclick = () => {
-  sound.unlock();
-  sound.setEnabled(!sound.enabled);
-  syncSound();
-};
+$('sound').onclick = () => { sound.unlock(); sound.setEnabled(!sound.enabled); syncSound(); };
 function syncSound() {
   $('sound').setAttribute('aria-pressed', String(sound.enabled));
   $('sound').classList.toggle('off', !sound.enabled);
   $('sound').setAttribute('aria-label', sound.enabled ? 'Sound on' : 'Sound off');
 }
 sound.onchange = syncSound;
-$('view').onclick = () => { follow = null; target = fitView(); };
+$('view').onclick = () => { app.follow = null; target = fitView(); };
+$('fit').onclick = () => { target = fitView(); };
 const fs = document.documentElement.requestFullscreen ? $('full') : null;
 if (fs) fs.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
 else $('full').hidden = true;
 
 addEventListener('keydown', e => {
-  if (e.target.closest && e.target.closest('input,textarea')) return;
-  if (e.key === ' ') { e.preventDefault(); $('play').click(); }
-  else if (e.key === 'm') $('sound').click();
-  else if (e.key === '0') $('view').click();
+  if (e.target.closest && e.target.closest('input,textarea,select')) return;
+  if (e.ctrlKey || e.metaKey) return;
+  if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+  else if (e.key === 'm' || e.key === 'M') $('sound').click();
+  else if (e.key === '0') { app.follow = null; target = fitView(); }
+  else if (e.key === 'b' || e.key === 'B') setMode(app.mode === 'play' ? 'build' : 'play');
   else if (e.key === '+' || e.key === '=') zoomAt(view.W / 2, view.H / 2, 1.25);
   else if (e.key === '-') zoomAt(view.W / 2, view.H / 2, 0.8);
+  else if (e.key === 'Escape' && app.mode === 'play') app.closeSheets();
 });
+
+// ---------------------------------------------------------------- menu
+
+$('menu').onclick = () => app.openSheet('sheet-menu');
+$('scrim').onclick = () => app.closeSheets();
+for (const b of document.querySelectorAll('.sheet .close')) b.onclick = () => app.closeSheets();
+$('i-name').onchange = e => editor.rename(e.target.value);
+$('i-dup').onclick = () => editor.duplicate();
+$('i-flip').onclick = () => editor.flip();
+$('i-del').onclick = () => editor.remove();
+
+function syncMenu() {
+  if (!app.scene) return;
+  const pure = pristine();
+  for (const b of document.querySelectorAll('#m-look button')) {
+    b.setAttribute('aria-pressed', String(b.dataset.v === app.look));
+  }
+  $('m-look-note').textContent = pure
+    ? (app.mode === 'build' ? 'Build mode always uses Studio, so handles show.' : 'Gallery is the photo-real version of the original.')
+    : 'Gallery only draws the original, unchanged. Your machine uses Studio.';
+  for (const b of document.querySelectorAll('#m-pal button')) b.setAttribute('aria-pressed', String(b.dataset.v === app.palette));
+  const hasFrame = app.scene.parts.some(p => p.type === 'frame');
+  $('m-frame-row').hidden = !hasFrame;
+  for (const b of document.querySelectorAll('#m-frame button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'hide') === !!app.scene.hideFrame));
+  const mine = store.get('sf.mine');
+  $('m-mine').disabled = !mine;
+  $('m-name').value = app.scene.name || '';
+}
+for (const b of document.querySelectorAll('#m-look button')) b.onclick = () => {
+  app.look = b.dataset.v; store.set('sf.look', app.look);
+  if (app.look === 'gallery' && !pristine()) toast('Gallery only draws the original Summer Fantasy');
+  makeRenderer(); syncMenu();
+};
+for (const b of document.querySelectorAll('#m-pal button')) b.onclick = () => {
+  app.palette = b.dataset.v; store.set('sf.palette', app.palette);
+  app.renderer.setPalette(app.palette); syncMenu();
+};
+for (const b of document.querySelectorAll('#m-frame button')) b.onclick = () => {
+  app.scene.hideFrame = b.dataset.v === 'hide' || undefined;
+  app.markDirty(); editor.commit(); syncMenu();
+};
+$('m-name').onchange = e => {
+  app.scene.name = e.target.value.trim().slice(0, 48) || 'My machine';
+  $('name').textContent = app.scene.name; document.title = `${app.scene.name} — Daddy Waggles`;
+  editor.commit();
+};
+
+function startFrom(scene, msg) {
+  const cur = JSON.stringify(app.scene);
+  if (!pristine() && store.get('sf.mine') !== cur) store.set('sf.mine', cur);
+  load(scene, { balls: scene.origin === 'summer' ? 24 : scene.balls });
+  app.closeSheets();
+  if (msg) toast(msg);
+}
+$('m-summer').onclick = () => startFrom(PRESETS.summer(), 'Summer Fantasy, as built');
+$('m-blank').onclick = () => { startFrom(PRESETS.blank(), 'A ball drop and one track. Add parts with + Parts.'); setMode('build'); };
+$('m-mine').onclick = () => {
+  try { startFrom(deserialize(store.get('sf.mine')), 'Your last machine'); }
+  catch { toast('Could not open your saved machine'); }
+};
+$('m-export').onclick = () => {
+  const name = (app.scene.name || 'machine').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'machine';
+  const blob = new Blob([JSON.stringify(app.scene, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `${name}.rhoadswork.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  toast('Saved to your downloads');
+};
+$('m-import').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  if (f.size > 2e6) { toast('That file is too big to be a machine'); return; }
+  try {
+    const s = deserialize(await f.text());
+    startFrom(s, `Opened ${s.name || f.name}`);
+  } catch (err) { toast('That file is not a machine this can open'); console.warn(err); }
+};
+
+// ---------------------------------------------------------------- hint
 
 let hintHidden = false;
 function hideHint() {
@@ -261,15 +510,16 @@ if (fpsBox) fpsBox.hidden = false;
 let last = performance.now(), fpsT = 0, fpsN = 0;
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  if (playing) world.advance(dt, speed);
-  for (const e of world.events) { renderer.event(e); sound.event(e); }
-  world.events.length = 0;
-  sound.update(world, playing ? dt * speed : 0, view);
+  if (app.dirty) { app.dirty = false; rebuild(); }
+  const w = app.world;
+  if (app.playing) w.advance(dt, app.speed);
+  for (const e of w.events) { app.renderer.event(e); sound.event(e); }
+  w.events.length = 0;
+  sound.update(w, app.playing ? dt * app.speed : 0, view);
 
-  // camera
-  if (follow && world.balls.includes(follow)) {
+  if (app.follow && w.balls.includes(app.follow) && app.follow.state !== 'wait') {
     const k = 1 - Math.exp(-dt * 5);
-    view.cx += (follow.x - view.cx) * k; view.cy += (follow.y - view.cy) * k;
+    view.cx += (app.follow.x - view.cx) * k; view.cy += (app.follow.y - view.cy) * k;
   }
   if (target) {
     const k = 1 - Math.exp(-dt * 7);
@@ -281,9 +531,14 @@ function frame(now) {
   clampView();
   view.busy = now - lastGesture < 180 || pointers.size > 1;
 
-  renderer.draw(ctx, view, world.time, {
-    dt: playing ? dt * speed : 0,
-    mark: follow ? [follow] : held ? [held] : null,
+  const build = app.mode === 'build';
+  app.renderer.draw(ctx, view, w.time, {
+    dt: app.playing ? dt * app.speed : 0,
+    mark: app.follow ? [app.follow] : app.held ? [app.held] : null,
+    build,
+    sel: build ? editor.outline() : null,
+    handles: build ? editor.handles() : null,
+    snap: build ? editor.snap : null,
     overlay: refImg && refImg.complete ? c => { c.globalAlpha = refAlpha; c.drawImage(refImg, 0, 0, 1737, 1158); c.globalAlpha = 1; } : null,
   });
 
@@ -295,11 +550,13 @@ function frame(now) {
 }
 
 addEventListener('resize', resize);
-boot(START_BALLS);
+document.body.dataset.mode = 'play';
+load(PRESETS.summer(), { balls: 24 });
 resize();
-syncSound();
-$('palette').textContent = PALETTES[renderer.paletteName === 'summer' ? 'winter' : 'summer'].name;
+Object.assign(view, fitView()); target = null;
+syncSound(); syncPlay();
+if (q.has('build')) setMode('build');
 requestAnimationFrame(t => { last = t; frame(t); });
 
 // for poking at it from the console
-window.SF = { get world() { return world; }, view, renderer, sound };
+window.SF = { app, view, sound, editor, get world() { return app.world; }, get renderer() { return app.renderer; } };

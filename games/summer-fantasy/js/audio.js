@@ -168,18 +168,19 @@ export class Sound {
 
   // ------------------------------------------------------------ instruments
 
-  bell(k, x, y, v) {
-    if (!this.allow('bell' + k, 0.05)) return;
-    const f0 = k === 0 ? midi(86) : midi(81);   // D6 and A5
+  // note: a MIDI number (the original's bells are D6 and A5)
+  bell(note, x, y, v, key = 'bell' + note) {
+    if (!this.allow(key, 0.05)) return;
+    const f0 = midi(note);
     const a = 0.22 * Math.min(1, 0.35 + v);
     this.modal(x, y, f0, [
       [1, 1, 1.4], [1.0025, 0.5, 1.6], [2.32, 0.45, 0.8], [4.25, 0.25, 0.4], [6.63, 0.12, 0.22], [0.502, 0.12, 1.2],
     ], a, { tick: { f: 5200, q: 1.5, dur: 0.02, a: 0.5 } });
   }
 
-  chime(x, y, v) {
-    if (!this.allow('chime', 0.06)) return;
-    const f0 = midi(76);  // E5
+  chime(note, x, y, v, key = 'chime' + note) {
+    if (!this.allow(key, 0.06)) return;
+    const f0 = midi(note);  // the original's is E5
     const a = 0.2 * Math.min(1, 0.35 + v);
     this.modal(x, y, f0, [
       [1, 0.55, 2.2], [2.756, 1, 1.5], [2.761, 0.4, 1.7], [5.404, 0.4, 0.7], [8.933, 0.18, 0.35],
@@ -258,12 +259,13 @@ export class Sound {
     const v = (e.speed || 0);
     switch (e.type) {
       case 'limit': {
-        const id = e.rotor.id, r = e.rotor;
+        const r = e.rotor, snd = r.def.sound;
         const k = Math.min(1, e.speed / 3);
-        if (id === 'LBT' && e.side === 'min') this.bell(0, 165, 183, k);
-        else if (id === 'LBB' && e.side === 'min') this.bell(1, 630, 793, k);
-        else if (id === 'CHM' && e.side === 'max') this.chime(745, 450, k);
-        else if (id === 'TIP') this.clunk(r.px, r.py, k * 0.5);
+        if (snd && snd.kind === 'clunk') this.clunk(r.px, r.py, k * 0.5);
+        else if (snd && (!snd.side || snd.side === e.side) && snd.kind === 'bell' && r.def.bell) this.bell(snd.note, r.def.bell.c[0], r.def.bell.c[1], k, r.id);
+        else if (snd && (!snd.side || snd.side === e.side) && snd.kind === 'chime' && r.def.chime) {
+          const c = r.def.chime; this.chime(snd.note, (c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2, k, r.id);
+        }
         else this.tick(r.px, r.py, k * 0.8, 1900, 'lever');
         break;
       }
@@ -284,7 +286,8 @@ export class Sound {
       case 'clack': this.clack(e.x, e.y, v / 500); break;
       case 'harp': this.harp(e.i, e.x, e.y, v / 700); break;
       case 'twang': this.twang(e.x, e.y, v / 900, e.prong); break;
-      case 'catch': this.twang(e.x, e.y, 0.5, 3); break;
+      case 'catch': if (e.quiet) this.tick(e.x, e.y, 0.3, 2200, 'exit'); else this.twang(e.x, e.y, 0.5, 3); break;
+      case 'spawn': this.tick(e.x, e.y, 0.25, 1300, 'pickup'); break;
       case 'pickup': this.tick(e.x, e.y, 0.6, 1500, 'pickup'); break;
       case 'gate': this.clunk(e.x, e.y, 0.4); break;
       case 'exit': this.tick(e.x, e.y, 0.3, 2400, 'exit'); break;
@@ -294,9 +297,8 @@ export class Sound {
   tap(inst) {
     this.unlock();
     if (!this.live) return;
-    if (inst.what === 'bell0') this.bell(0, inst.x, inst.y, 1);
-    else if (inst.what === 'bell1') this.bell(1, inst.x, inst.y, 1);
-    else if (inst.what === 'chime') this.chime(inst.x, inst.y, 1);
+    if (inst.what.startsWith('bell')) this.bell(inst.note ?? (inst.what === 'bell1' ? 81 : 86), inst.x, inst.y, 1, inst.id);
+    else if (inst.what === 'chime') this.chime(inst.note ?? 76, inst.x, inst.y, 1, inst.id);
     else if (inst.what === 'wood') this.wood(inst.x, inst.y, 1);
     else if (inst.what === 'harp') this.harp(inst.i, inst.x, inst.y, 1);
     else if (inst.what.startsWith('pad')) this.thock(inst.x, inst.y, 1);
@@ -322,9 +324,9 @@ export class Sound {
     this.rollFilter.frequency.setTargetAtTime(500 + Math.min(1400, roll * 220), t, 0.1);
     if (this.rollPan && roll > 0) this.rollPan.pan.setTargetAtTime(this.place(wx / roll, 580).pan, t, 0.1);
     const lift = world.lift;
-    const mg = running ? 0.022 * this.place(lift.top[0], 520).g : 0;
+    const mg = running && lift ? 0.022 * this.place(lift.top[0], (lift.top[1] + lift.bottom[1]) / 2).g : 0;
     this.motorGain.gain.setTargetAtTime(mg, t, 0.15);
-    if (this.motorPan) this.motorPan.pan.setTargetAtTime(this.place(lift.top[0], 520).pan, t, 0.2);
+    if (this.motorPan && lift) this.motorPan.pan.setTargetAtTime(this.place(lift.top[0], (lift.top[1] + lift.bottom[1]) / 2).pan, t, 0.2);
 
     if (!running) return;
     // balls spinning down the coils rattle once a turn

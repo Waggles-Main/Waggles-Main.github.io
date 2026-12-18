@@ -1,0 +1,483 @@
+// Build mode: pick parts, drag them about, pull on their handles, join them
+// up, and change them in the inspector. Every change goes back through the
+// scene, so undo, autosave and export all see the same thing.
+
+import { BALL_R } from './engine.js';
+import {
+  TYPES, CATALOG, newPart, duplicatePart, movePart, flipPart, canFlip, partEnds, partName,
+  nearestOnPoly, NOTES, noteName, SNAP_PX,
+} from './scene.js';
+
+const GRID = 25;
+const clone = o => JSON.parse(JSON.stringify(o));
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------------------------------------------------------------- geometry
+
+function segDist(x, y, ax, ay, bx, by) {
+  const ex = bx - ax, ey = by - ay, L2 = ex * ex + ey * ey || 1;
+  let t = ((x - ax) * ex + (y - ay) * ey) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(ax + ex * t - x, ay + ey * t - y);
+}
+function boxDist(x, y, [x0, y0, x1, y1]) {
+  const dx = Math.max(x0 - x, 0, x - x1), dy = Math.max(y0 - y, 0, y - y1);
+  return Math.hypot(dx, dy);
+}
+function inPoly(x, y, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+const box2poly = ([x0, y0, x1, y1]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const helixBox = h => [Math.min(h.cx, h.cx + (h.lean || 0)) - h.coilR - 6, h.top - 8, Math.max(h.cx, h.cx + (h.lean || 0)) + h.coilR + 6, h.bottom + 8];
+const liftBox = L => [L.bottom[0] - L.R - 10, L.top[1] - L.R - 10, L.bottom[0] + L.R + L.pinLen + 6, L.bottom[1] + L.R + 10];
+const hopper = s => [s.x - 24, s.y - BALL_R - 40, s.x + 24, s.y - BALL_R - 2];
+function padPoly(p) {
+  const c = Math.cos((p.tilt || 0) * Math.PI / 180), s = Math.sin((p.tilt || 0) * Math.PI / 180);
+  return [[-p.w / 2, 0], [p.w / 2, 0], [p.w / 2, p.h], [-p.w / 2, p.h]].map(([x, y]) => [p.cx + x * c - y * s, p.top + x * s + y * c]);
+}
+
+// ---------------------------------------------------------------- catalog icons
+
+const CAT_COLOR = { Tracks: '#475569', Motion: '#7c3aed', Sound: '#0d9488' };
+const ICONS = {
+  track: '<path d="M6 30 L42 18" stroke-width="3"/><path d="M6 36 L42 24" stroke-width="3"/><circle cx="16" cy="31" r="2"/><circle cx="32" cy="26" r="2"/>',
+  curve: '<path d="M30 10 A13 13 0 1 0 30 38" stroke-width="3"/><path d="M30 16 A8 8 0 1 0 30 32" stroke-width="2"/>',
+  loop: '<path d="M4 8 L22 30 A9 9 0 1 0 30 18" stroke-width="3"/>',
+  spiral: '<path d="M14 8 L34 12 L14 16 L34 20 L14 24 L34 28 L14 32 L34 36 L24 40" stroke-width="2.5"/>',
+  whisk: '<path d="M24 34 L8 10 M24 34 L16 8 M24 34 L24 7 M24 34 L32 8 M24 34 L40 10" stroke-width="2.5"/><path d="M20 36 L28 40 L20 44" stroke-width="2"/>',
+  pendulum: '<path d="M8 12 L24 6 L40 12" stroke-width="3"/><path d="M24 6 L24 22" stroke-width="3"/><circle cx="24" cy="31" r="9" fill="currentColor"/>',
+  lift: '<rect x="15" y="5" width="18" height="38" rx="9" stroke-width="3"/><path d="M15 14 L9 11 M15 24 L9 21 M15 34 L9 31" stroke-width="2.5"/>',
+  drop: '<rect x="12" y="6" width="24" height="16" rx="4" stroke-width="3"/><circle cx="24" cy="34" r="6" fill="currentColor"/>',
+  bell: '<circle cx="20" cy="20" r="13" stroke-width="3"/><circle cx="20" cy="20" r="6" stroke-width="2"/><path d="M36 8 L33 36 L44 42" stroke-width="2.5"/><circle cx="33" cy="20" r="3.5" fill="currentColor"/>',
+  chime: '<path d="M24 3 L24 9" stroke-width="2"/><rect x="18" y="9" width="12" height="34" rx="6" stroke-width="3"/>',
+  wood: '<path d="M8 16 L40 16 L36 34 L12 34 Z" stroke-width="3" fill="currentColor" fill-opacity=".25"/><path d="M14 22 L34 22 M15 28 L33 28" stroke-width="1.5"/>',
+  pad: '<rect x="8" y="22" width="32" height="12" rx="5" stroke-width="3" fill="currentColor" fill-opacity=".25"/><path d="M24 6 L24 18 M19 13 L24 18 L29 13" stroke-width="2.5"/>',
+  harp: '<path d="M10 8 L10 38 M17 12 L17 38 M24 16 L24 38 M31 20 L31 38 M38 24 L38 38" stroke-width="3"/><path d="M6 40 L42 40" stroke-width="3"/>',
+};
+const icon = (type, color) => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" style="color:${color}">${ICONS[type] || ''}</svg>`;
+
+// ---------------------------------------------------------------- editor
+
+export class Editor {
+  constructor(app) {
+    this.app = app;
+    this.sel = null;
+    this.drag = null;
+    this.snap = null;
+    this.grid = app.store.get('sf.grid') === '1';
+    this.history = []; this.hi = -1;
+    this.cat = 'All';
+    this.wide = matchMedia('(min-width: 900px)');
+    this.bindUI();
+  }
+
+  get scene() { return this.app.scene; }
+  part(id = this.sel) { return id ? this.scene.parts.find(p => p.id === id) || null : null; }
+
+  // ---------------------------------------------------------------- history
+
+  resetHistory() { this.history = [JSON.stringify(this.scene)]; this.hi = 0; this.select(null); this.sync(); }
+  commit() {
+    const s = JSON.stringify(this.scene);
+    if (s === this.history[this.hi]) return;
+    this.history.splice(this.hi + 1);
+    this.history.push(s);
+    if (this.history.length > 100) this.history.shift();
+    this.hi = this.history.length - 1;
+    this.app.saved();
+    this.sync();
+  }
+  undo() { if (this.hi > 0) { this.hi--; this.restore(); } }
+  redo() { if (this.hi < this.history.length - 1) { this.hi++; this.restore(); } }
+  restore() {
+    this.app.scene = JSON.parse(this.history[this.hi]);
+    if (!this.part()) this.select(null);
+    this.app.markDirty(); this.app.saved();
+    this.sync(); this.renderInspector();
+  }
+  sync() {
+    $('undo').disabled = this.hi <= 0;
+    $('redo').disabled = this.hi >= this.history.length - 1;
+    $('grid').setAttribute('aria-pressed', String(this.grid));
+  }
+
+  // ---------------------------------------------------------------- selection
+
+  select(id) {
+    this.sel = id;
+    const p = this.part();
+    $('selbar').hidden = !p || this.app.mode !== 'build';
+    if (p) {
+      $('sel-name').textContent = partName(p);
+      $('sel-flip').hidden = !canFlip(p);
+      if (this.wide.matches) this.openInspector();
+      else if (!$('sheet-inspect').hidden) this.renderInspector();
+    } else if (!$('sheet-inspect').hidden) this.app.closeSheets();
+  }
+
+  distTo(p, x, y) {
+    const { layout, world } = this.app, own = layout.own[p.id];
+    if (!own) return 1e9;
+    let d = 1e9;
+    for (const id of own.rails) {
+      const r = world.railById[id]; if (!r) continue;
+      for (let i = 0; i < r.n; i += 2) {
+        const dd = Math.hypot(r.x[i] - 8 * r.nx[i] - x, r.y[i] - 8 * r.ny[i] - y);
+        if (dd < d) d = dd;
+      }
+    }
+    for (const id of own.rotors) {
+      const r = world.rotorById[id]; if (!r) continue;
+      for (const s of r.shapes) d = Math.min(d, s.type === 'seg' ? segDist(x, y, s.wax, s.way, s.wbx, s.wby) - s.r : Math.hypot(x - s.wx, y - s.wy) - s.r);
+      const v = r.def.vis || {}, tmp = [0, 0];
+      if (v.disc) { r.world(v.disc[0], v.disc[1], tmp); d = Math.min(d, Math.max(0, Math.hypot(x - tmp[0], y - tmp[1]) - v.discR)); }
+      if (r.def.bell) d = Math.min(d, Math.max(0, Math.hypot(x - r.def.bell.c[0], y - r.def.bell.c[1]) - r.def.bell.r));
+      if (r.def.chime) { const c = r.def.chime; d = Math.min(d, boxDist(x, y, [c.x0, c.y0, c.x1, c.y1])); }
+      if (v.arm) for (let i = 0; i < v.arm.length - 1; i++) {
+        const a = r.world(v.arm[i][0], v.arm[i][1], [0, 0]), b = r.world(v.arm[i + 1][0], v.arm[i + 1][1], [0, 0]);
+        d = Math.min(d, segDist(x, y, a[0], a[1], b[0], b[1]));
+      }
+      d = Math.min(d, Math.hypot(x - r.px, y - r.py) - 4);
+    }
+    for (const id of own.helices) { const h = world.helixById[id]; if (h) d = Math.min(d, boxDist(x, y, helixBox(h)) + 3); }
+    for (const id of own.funnels) {
+      const f = layout.funnels.find(o => o.id === id); if (!f) continue;
+      const tri = [f.left, f.right, f.base];
+      d = Math.min(d, inPoly(x, y, tri) ? 2 : Math.min(segDist(x, y, ...f.left, ...f.base), segDist(x, y, ...f.right, ...f.base), segDist(x, y, ...f.left, ...f.right)));
+    }
+    for (const i of own.solids) { const s = layout.solids[i]; if (s && s.a) d = Math.min(d, Math.max(0, segDist(x, y, ...s.a, ...s.b) - (s.r || 0))); }
+    if (p.type === 'wood' && inPoly(x, y, p.pts)) d = 0;
+    if (p.type === 'pad' && inPoly(x, y, padPoly(p))) d = 0;
+    if (p.type === 'plate') d = Math.min(d, boxDist(x, y, [p.box.x0, p.box.y0, p.box.x1, p.box.y1]));
+    if (own.lift && world.lift) {
+      d = Math.min(d, boxDist(x, y, liftBox(world.lift)) + 6);
+      const m = p.deco && p.deco.motor; if (m) d = Math.min(d, boxDist(x, y, [m.x0, m.y0, m.x1, m.y1]) + 2);
+    }
+    for (const id of own.spawns) { const s = world.spawns.find(o => o.id === id); if (s) d = Math.min(d, boxDist(x, y, hopper(s))); }
+    return d;
+  }
+
+  hit(x, y) {
+    const tol = Math.max(6, 16 / this.app.view.s);
+    let best = null, bd = tol;
+    for (let i = this.scene.parts.length - 1; i >= 0; i--) {
+      const p = this.scene.parts[i];
+      if (p.type === 'frame') continue;
+      const d = this.distTo(p, x, y);
+      if (d < bd) { bd = d; best = p; }
+    }
+    return best;
+  }
+
+  // what the renderer draws behind the selected part
+  outline() {
+    const p = this.part(); if (!p) return null;
+    const { layout, world } = this.app, own = layout.own[p.id];
+    const out = { lines: [], circles: [], polys: [] };
+    if (!own) return out;
+    for (const id of own.rails) {
+      const r = world.railById[id]; if (!r) continue;
+      const l = [];
+      for (let i = 0; i < r.n; i += 3) l.push([r.x[i] - 8 * r.nx[i], r.y[i] - 8 * r.ny[i]]);
+      l.push([r.x[r.n - 1] - 8 * r.nx[r.n - 1], r.y[r.n - 1] - 8 * r.ny[r.n - 1]]);
+      out.lines.push(l);
+    }
+    for (const id of own.rotors) {
+      const r = world.rotorById[id]; if (!r) continue;
+      for (const s of r.shapes) {
+        if (s.type === 'seg') out.lines.push([[s.wax, s.way], [s.wbx, s.wby]]);
+        else out.circles.push([s.wx, s.wy, s.r]);
+      }
+      const v = r.def.vis || {};
+      if (v.disc) { const c = r.world(v.disc[0], v.disc[1], [0, 0]); out.circles.push([c[0], c[1], v.discR]); }
+      if (v.arm) out.lines.push(v.arm.map(q => r.world(q[0], q[1], [0, 0])));
+      if (r.def.bell) out.circles.push([...r.def.bell.c, r.def.bell.r]);
+      if (r.def.chime) { const c = r.def.chime; out.polys.push(box2poly([c.x0, c.y0, c.x1, c.y1])); }
+    }
+    for (const id of own.helices) { const h = world.helixById[id]; if (h) out.polys.push(box2poly(helixBox(h))); }
+    for (const id of own.funnels) { const f = layout.funnels.find(o => o.id === id); if (f) out.polys.push([f.left, f.right, f.base]); }
+    for (const i of own.solids) { const s = layout.solids[i]; if (s && s.a) out.lines.push([s.a, s.b]); }
+    if (p.type === 'wood') out.polys.push(p.pts);
+    if (p.type === 'pad') out.polys.push(padPoly(p));
+    if (own.lift && world.lift) out.polys.push(box2poly(liftBox(world.lift)));
+    for (const id of own.spawns) { const s = world.spawns.find(o => o.id === id); if (s) out.polys.push(box2poly(hopper(s))); }
+    return out;
+  }
+
+  handles() {
+    const p = this.part();
+    const T = p && TYPES[p.type];
+    return T && T.handles ? T.handles(p) : [];
+  }
+
+  // ---------------------------------------------------------------- snapping
+
+  // other parts' ends, and points along other tracks, near (x, y)
+  snapPoint(x, y, selfId) {
+    const tol = SNAP_PX / this.app.view.s;
+    let best = null, bd = tol;
+    for (const p of this.scene.parts) {
+      if (p.id === selfId) continue;
+      for (const e of partEnds(p)) {
+        const d = Math.hypot(e.x - x, e.y - y);
+        if (d < bd) { bd = d; best = { x: e.x, y: e.y }; }
+      }
+    }
+    if (best) return best;
+    bd = tol * 0.7;
+    for (const r of this.app.layout.rails) {
+      if (r.id === selfId) continue;
+      const n = nearestOnPoly(r.path, x, y);
+      if (n.d < bd) { bd = n.d; best = { x: n.x, y: n.y }; }
+    }
+    return best;
+  }
+  // the smallest shift that puts one of a moving part's ends on another's
+  snapEnds(p) {
+    const tol = SNAP_PX / this.app.view.s;
+    let best = null, bd = tol;
+    const mine = partEnds(p);
+    for (const o of this.scene.parts) {
+      if (o.id === p.id) continue;
+      for (const e of partEnds(o)) for (const m of mine) {
+        const d = Math.hypot(e.x - m.x, e.y - m.y);
+        if (d < bd) { bd = d; best = { dx: e.x - m.x, dy: e.y - m.y, at: { x: e.x, y: e.y } }; }
+      }
+    }
+    return best;
+  }
+
+  // ---------------------------------------------------------------- pointer
+
+  // world point and screen point; returns true if the editor took the press
+  down(x, y, sx, sy, touch) {
+    const p = this.part();
+    if (p) {
+      const hs = this.handles();
+      // a finger needs a bigger target than a mouse, but never so big that
+      // the handles cover a short part and it can no longer be moved
+      let r = (touch ? 22 : 12) / this.app.view.s;
+      for (let i = 0; i < hs.length; i++) for (let j = i + 1; j < hs.length; j++) {
+        if (hs[i].small || hs[j].small) continue;
+        r = Math.min(r, Math.max(4 / this.app.view.s, Math.hypot(hs[i].x - hs[j].x, hs[i].y - hs[j].y) / 3));
+      }
+      let hb = null, hd = r;
+      for (const h of hs) { const d = Math.hypot(h.x - x, h.y - y) * (h.small ? 1.3 : 1); if (d < hd) { hd = d; hb = h; } }
+      if (hb) {
+        const T = TYPES[p.type];
+        const key = T.grab ? T.grab(p, hb.key) : hb.key;
+        this.drag = { kind: 'handle', key, end: hb.end || key.startsWith('pt') && this.isEndPoint(p, key), sx, sy };
+        if (key !== hb.key) this.app.markDirty();
+        return true;
+      }
+    }
+    const hit = this.hit(x, y);
+    if (!hit) return false;
+    if (hit.id !== this.sel) this.select(hit.id);
+    this.drag = { kind: 'press', x0: x, y0: y, sx, sy, orig: clone(hit), idx: this.scene.parts.indexOf(hit) };
+    return true;
+  }
+  isEndPoint(p, key) { const i = +key.slice(2); return i === 0 || i === p.pts.length - 1; }
+
+  move(x, y, sx, sy) {
+    const d = this.drag; if (!d) return;
+    const p = this.part(); if (!p) { this.drag = null; return; }
+    if (d.kind === 'press') {
+      if (Math.hypot(sx - d.sx, sy - d.sy) < 6) return;
+      d.kind = 'move';
+    }
+    if (d.kind === 'move') {
+      let dx = Math.round(x - d.x0), dy = Math.round(y - d.y0);
+      const trial = clone(d.orig); movePart(trial, dx, dy);
+      const s = this.snapEnds(trial);
+      this.snap = null;
+      if (s) { dx += s.dx; dy += s.dy; this.snap = s.at; }
+      else if (this.grid) { dx = Math.round(dx / GRID) * GRID; dy = Math.round(dy / GRID) * GRID; }
+      const np = clone(d.orig); movePart(np, dx, dy);
+      const i = this.scene.parts.findIndex(q => q.id === np.id);
+      this.scene.parts[i] = np;
+      this.app.readout(this.snap ? 'Joined' : null, sx, sy);
+      this.app.markDirty();
+    } else if (d.kind === 'handle') {
+      let tx = x, ty = y;
+      this.snap = null;
+      if (d.end) { const s = this.snapPoint(x, y, p.id); if (s) { tx = s.x; ty = s.y; this.snap = s; } }
+      if (!this.snap && this.grid) { tx = Math.round(x / GRID) * GRID; ty = Math.round(y / GRID) * GRID; }
+      const txt = TYPES[p.type].drag(p, d.key, tx, ty);
+      this.app.readout(this.snap ? 'Joined' : txt, sx, sy);
+      this.app.markDirty();
+    }
+  }
+  up() {
+    const d = this.drag; if (!d) return;
+    this.drag = null; this.snap = null;
+    this.app.readout(null);
+    if (d.kind === 'move' || d.kind === 'handle') { this.app.markDirty(); this.commit(); this.renderInspector(); }
+  }
+  cancel() { this.up(); }
+
+  // ---------------------------------------------------------------- actions
+
+  add(type) {
+    const T = TYPES[type];
+    if (T.one && this.scene.parts.some(p => p.type === type)) { this.app.toast('One chain lift per machine'); return; }
+    const v = this.app.view;
+    let x = Math.round(v.cx / GRID) * GRID, y = Math.round((v.cy - 40 / v.s) / GRID) * GRID;
+    // several parts added without moving the view fan out instead of stacking
+    const L = this.lastAdd;
+    const n = L && L.x === x && L.y === y ? (L.n + 1) % 6 : 0;
+    this.lastAdd = { x, y, n };
+    x += n * 75; y += n * 50;
+    const p = newPart(this.scene, type, x, y);
+    this.app.markDirty(); this.commit();
+    this.app.closeSheets();
+    this.select(p.id);
+    if (type === 'lift') this.app.toast('End a track at the foot of the lift to feed it');
+  }
+  remove() {
+    const p = this.part(); if (!p) return;
+    this.scene.parts.splice(this.scene.parts.indexOf(p), 1);
+    this.select(null);
+    this.app.markDirty(); this.commit();
+    this.app.toast(`Deleted ${partName(p)}`, 'Undo', () => this.undo());
+  }
+  duplicate() {
+    const p = this.part(); if (!p) return;
+    if (TYPES[p.type].one) { this.app.toast('One chain lift per machine'); return; }
+    const c = duplicatePart(this.scene, p);
+    this.app.markDirty(); this.commit();
+    this.select(c.id);
+  }
+  flip() {
+    const p = this.part(); if (!p || !canFlip(p)) return;
+    flipPart(p);
+    this.app.markDirty(); this.commit(); this.renderInspector();
+  }
+  nudge(dx, dy) {
+    const p = this.part(); if (!p) return;
+    movePart(p, dx, dy);
+    this.app.markDirty(); this.commit();
+  }
+  setGrid(on) { this.grid = on; this.app.store.set('sf.grid', on ? '1' : '0'); this.sync(); this.app.toast(on ? 'Snapping to the grid' : 'Free placement'); }
+
+  // ---------------------------------------------------------------- sheets
+
+  bindUI() {
+    $('undo').onclick = () => this.undo();
+    $('redo').onclick = () => this.redo();
+    $('grid').onclick = () => this.setGrid(!this.grid);
+    $('add').onclick = () => this.openCatalog();
+    $('sel-edit').onclick = () => this.openInspector();
+    $('sel-dup').onclick = () => this.duplicate();
+    $('sel-flip').onclick = () => this.flip();
+    $('sel-del').onclick = () => this.remove();
+    $('sel-close').onclick = () => this.select(null);
+    $('cat-search').oninput = () => this.renderCatalog();
+    for (const b of document.querySelectorAll('#cat-tabs button')) b.onclick = () => { this.cat = b.dataset.cat; this.renderCatalog(); };
+    addEventListener('keydown', e => this.key(e));
+  }
+
+  key(e) {
+    if (this.app.mode !== 'build') return;
+    if (e.target.closest && e.target.closest('input,textarea,select')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); }
+    else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.redo(); }
+    else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); this.duplicate(); }
+    else if (e.key === 'Delete' || e.key === 'Backspace') { if (this.sel) { e.preventDefault(); this.remove(); } }
+    else if (e.key === 'Escape') this.select(null);
+    else if (e.key === 'f' || e.key === 'F') this.flip();
+    else if (e.key === 'a' || e.key === 'A') this.openCatalog();
+    else if (e.key === 'g' || e.key === 'G') this.setGrid(!this.grid);
+    else if (e.key.startsWith('Arrow') && this.sel) {
+      e.preventDefault();
+      const k = e.shiftKey ? 10 : 1;
+      this.nudge(e.key === 'ArrowLeft' ? -k : e.key === 'ArrowRight' ? k : 0, e.key === 'ArrowUp' ? -k : e.key === 'ArrowDown' ? k : 0);
+    }
+  }
+
+  openCatalog() { this.app.openSheet('sheet-parts'); this.renderCatalog(); }
+  renderCatalog() {
+    const qs = $('cat-search').value.trim().toLowerCase();
+    for (const b of document.querySelectorAll('#cat-tabs button')) b.setAttribute('aria-pressed', String(b.dataset.cat === this.cat));
+    const hasLift = this.scene.parts.some(p => p.type === 'lift');
+    const items = CATALOG.filter(t => {
+      const T = TYPES[t];
+      if (this.cat !== 'All' && T.cat !== this.cat) return false;
+      return !qs || (T.label + ' ' + T.blurb + ' ' + T.cat).toLowerCase().includes(qs);
+    });
+    $('cat-grid').innerHTML = items.map(t => {
+      const T = TYPES[t], off = T.one && hasLift;
+      return `<button class="card" data-type="${t}" ${off ? 'disabled' : ''}>
+        <span class="ico">${icon(t, CAT_COLOR[T.cat])}</span>
+        <span class="txt"><b>${esc(T.label)}</b><small>${esc(off ? 'Already has one' : T.blurb)}</small></span>
+        <span class="tag" style="--c:${CAT_COLOR[T.cat]}">${esc(T.cat)}</span></button>`;
+    }).join('') || '<p class="empty">Nothing matches that.</p>';
+    for (const b of $('cat-grid').querySelectorAll('.card')) b.onclick = () => this.add(b.dataset.type);
+  }
+
+  openInspector() { if (!this.part()) return; this.app.openSheet('sheet-inspect'); this.renderInspector(); }
+  renderInspector() {
+    const p = this.part(), box = $('sheet-inspect');
+    if (!p || box.hidden) return;
+    const T = TYPES[p.type] || {};
+    const label = p.type === 'track' && p.harpDeco ? 'Harp' : T.label || p.type;
+    const cat = p.type === 'track' && p.harpDeco ? 'Sound' : T.cat || 'Tracks';
+    $('i-name').value = partName(p);
+    $('i-type').textContent = label;
+    $('i-type').style.setProperty('--c', CAT_COLOR[cat] || '#475569');
+    $('i-blurb').textContent = (p.type === 'track' && p.harpDeco ? TYPES.harp.blurb : T.blurb) || '';
+    $('i-flip').hidden = !canFlip(p);
+    const f = $('i-fields');
+    f.innerHTML = '';
+    (T.fields || []).forEach((fd, k) => {
+      if (fd.when && !fd.when(p)) return;
+      const row = document.createElement('div'); row.className = 'field';
+      if (fd.kind === 'seg') {
+        const v = fd.get(p);
+        row.innerHTML = `<label>${esc(fd.label)}</label><div class="seg small">${fd.options.map(([val, txt]) =>
+          `<button data-v="${esc(val)}" aria-pressed="${val === v}">${esc(txt)}</button>`).join('')}</div>`;
+        for (const b of row.querySelectorAll('button')) b.onclick = () => { fd.set(this.part(), b.dataset.v); this.changed(true); };
+      } else if (fd.kind === 'range') {
+        const v = fd.get(p);
+        const show = x => (fd.step < 1 ? (+x).toFixed(fd.step < 0.1 ? 2 : 1) : Math.round(x)) + (fd.unit || '');
+        row.innerHTML = `<label>${esc(fd.label)} <output>${esc(show(v))}</output></label>
+          <input type="range" min="${fd.min}" max="${fd.max}" step="${fd.step}" value="${v}">`;
+        const inp = row.querySelector('input'), out = row.querySelector('output');
+        inp.oninput = () => { fd.set(this.part(), +inp.value); out.textContent = show(inp.value); this.app.markDirty(); };
+        inp.onchange = () => this.changed(false);
+      } else if (fd.kind === 'note') {
+        const v = fd.get(p);
+        row.innerHTML = `<label>${esc(fd.label)}</label><div class="noterow"><select>${NOTES.map(n =>
+          `<option value="${n}" ${n === v ? 'selected' : ''}>${noteName(n)}</option>`).join('')}</select>
+          <button class="ghost" aria-label="Play the note">Play</button></div>`;
+        const sel = row.querySelector('select');
+        const play = () => this.app.preview(this.part());
+        sel.onchange = () => { fd.set(this.part(), +sel.value); this.changed(false); play(); };
+        row.querySelector('button').onclick = play;
+      } else if (fd.kind === 'buttons') {
+        row.className = 'field buttons';
+        row.innerHTML = fd.items.map(([txt], i) => `<button class="ghost" data-i="${i}">${esc(txt)}</button>`).join('');
+        for (const b of row.querySelectorAll('button')) b.onclick = () => { fd.items[+b.dataset.i][1](this.part()); this.changed(true); };
+      }
+      f.appendChild(row);
+    });
+    $('selbar').hidden = true;
+  }
+  changed(rerender) {
+    this.app.markDirty(); this.commit();
+    const p = this.part(); if (p) $('sel-name').textContent = partName(p);
+    if (rerender) this.renderInspector();
+  }
+  rename(name) {
+    const p = this.part(); if (!p) return;
+    p.name = name.trim().slice(0, 40) || undefined;
+    $('sel-name').textContent = partName(p);
+    this.commit();
+  }
+}
