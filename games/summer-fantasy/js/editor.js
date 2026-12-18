@@ -5,10 +5,21 @@
 import { BALL_R } from './engine.js';
 import {
   TYPES, CATALOG, newPart, duplicatePart, movePart, flipPart, canFlip, partEnds, partName,
-  nearestOnPoly, NOTES, noteName, SNAP_PX,
+  nearestOnPoly, NOTES, noteName, SNAP_PX, lineTrack, slopeText, woodPts,
 } from './scene.js';
 
 const GRID = 25;
+const D = Math.PI / 180;
+
+// lock a line from (ax, ay) to (x, y) to whole 5 degree steps: always with
+// Shift held, and on its own when it is already within a degree and a half
+function angleSnap(ax, ay, x, y, force) {
+  const L = Math.hypot(x - ax, y - ay);
+  if (L < 1) return [x, y, false];
+  const a = Math.atan2(y - ay, x - ax) / D, n = Math.round(a / 5) * 5;
+  if (!force && Math.abs(a - n) > 1.5) return [x, y, false];
+  return [ax + L * Math.cos(n * D), ay + L * Math.sin(n * D), true];
+}
 const clone = o => JSON.parse(JSON.stringify(o));
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -58,6 +69,8 @@ const ICONS = {
   wood: '<path d="M8 16 L40 16 L36 34 L12 34 Z" stroke-width="3" fill="currentColor" fill-opacity=".25"/><path d="M14 22 L34 22 M15 28 L33 28" stroke-width="1.5"/>',
   pad: '<rect x="8" y="22" width="32" height="12" rx="5" stroke-width="3" fill="currentColor" fill-opacity=".25"/><path d="M24 6 L24 18 M19 13 L24 18 L29 13" stroke-width="2.5"/>',
   harp: '<path d="M10 8 L10 38 M17 12 L17 38 M24 16 L24 38 M31 20 L31 38 M38 24 L38 38" stroke-width="3"/><path d="M6 40 L42 40" stroke-width="3"/>',
+  basket: '<path d="M24 40 L6 10 M24 40 L15 7 M24 40 L24 6 M24 40 L33 7 M24 40 L42 10" stroke-width="2.5"/><ellipse cx="24" cy="40" rx="5" ry="2" stroke-width="2"/>',
+  ball: '<circle cx="24" cy="24" r="13" fill="currentColor" fill-opacity=".85"/><circle cx="19" cy="19" r="3.5" fill="#fff" stroke="none"/><path d="M6 42 L42 42" stroke-width="2.5" stroke-dasharray="3 4"/>',
 };
 const icon = (type, color) => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" style="color:${color}">${ICONS[type] || ''}</svg>`;
 
@@ -72,6 +85,10 @@ export class Editor {
     this.grid = app.store.get('sf.grid') === '1';
     this.history = []; this.hi = -1;
     this.cat = 'All';
+    this.tool = null;          // 'draw': drag on the machine to lay a straight track
+    this.draft = null;         // the track being drawn, for the renderer
+    this.lastPt = null;        // the track point last grabbed, for "Remove a point"
+    this.lastTap = null;
     this.wide = matchMedia('(min-width: 900px)');
     this.bindUI();
   }
@@ -151,7 +168,12 @@ export class Editor {
       d = Math.min(d, inPoly(x, y, tri) ? 2 : Math.min(segDist(x, y, ...f.left, ...f.base), segDist(x, y, ...f.right, ...f.base), segDist(x, y, ...f.left, ...f.right)));
     }
     for (const i of own.solids) { const s = layout.solids[i]; if (s && s.a) d = Math.min(d, Math.max(0, segDist(x, y, ...s.a, ...s.b) - (s.r || 0))); }
-    if (p.type === 'wood' && inPoly(x, y, p.pts)) d = 0;
+    if (p.type === 'wood' && inPoly(x, y, woodPts(p))) d = 0;
+    if (p.type === 'ball') {
+      d = Math.min(d, Math.max(0, Math.hypot(x - p.x, y - p.y) - BALL_R));
+      const b = world.balls.find(o => o.part === p.id && o.state !== 'wait');
+      if (b) d = Math.min(d, Math.max(0, Math.hypot(x - b.x, y - b.y) - BALL_R));
+    }
     if (p.type === 'pad' && inPoly(x, y, padPoly(p))) d = 0;
     if (p.type === 'plate') d = Math.min(d, boxDist(x, y, [p.box.x0, p.box.y0, p.box.x1, p.box.y1]));
     if (own.lift && world.lift) {
@@ -202,7 +224,12 @@ export class Editor {
     for (const id of own.helices) { const h = world.helixById[id]; if (h) out.polys.push(box2poly(helixBox(h))); }
     for (const id of own.funnels) { const f = layout.funnels.find(o => o.id === id); if (f) out.polys.push([f.left, f.right, f.base]); }
     for (const i of own.solids) { const s = layout.solids[i]; if (s && s.a) out.lines.push([s.a, s.b]); }
-    if (p.type === 'wood') out.polys.push(p.pts);
+    if (p.type === 'wood') out.polys.push(woodPts(p));
+    if (p.type === 'ball') {
+      out.circles.push([p.x, p.y, BALL_R]);
+      const b = world.balls.find(o => o.part === p.id && o.state !== 'wait');
+      if (b && Math.hypot(b.x - p.x, b.y - p.y) > 2) out.circles.push([b.x, b.y, BALL_R]);
+    }
     if (p.type === 'pad') out.polys.push(padPoly(p));
     if (own.lift && world.lift) out.polys.push(box2poly(liftBox(world.lift)));
     for (const id of own.spawns) { const s = world.spawns.find(o => o.id === id); if (s) out.polys.push(box2poly(hopper(s))); }
@@ -256,6 +283,15 @@ export class Editor {
 
   // world point and screen point; returns true if the editor took the press
   down(x, y, sx, sy, touch) {
+    if (this.tool === 'draw') {
+      let a = [x, y], snapped = this.snapPoint(x, y, null);
+      if (snapped) a = [snapped.x, snapped.y];
+      else if (this.grid) a = [Math.round(x / GRID) * GRID, Math.round(y / GRID) * GRID];
+      this.drag = { kind: 'draw', sx, sy };
+      this.draft = { a, b: a.slice(), joinA: !!snapped, joinB: false };
+      this.snap = snapped;
+      return true;
+    }
     const p = this.part();
     if (p) {
       const hs = this.handles();
@@ -270,7 +306,18 @@ export class Editor {
       for (const h of hs) { const d = Math.hypot(h.x - x, h.y - y) * (h.small ? 1.3 : 1); if (d < hd) { hd = d; hb = h; } }
       if (hb) {
         const T = TYPES[p.type];
+        // a second click on a track's dot takes the dot out
+        const now = performance.now(), L = this.lastTap;
+        this.lastTap = { key: hb.key, id: p.id, t: now };
+        if (p.type === 'track' && hb.key.startsWith('pt') && L && L.key === hb.key && L.id === p.id && now - L.t < 380 && p.pts.length > 2) {
+          p.pts.splice(+hb.key.slice(2), 1); delete p.posts; p.autoPosts = true;
+          this.lastTap = null; this.lastPt = null;
+          this.app.markDirty(); this.commit(); this.renderInspector();
+          this.app.toast('Point removed', 'Undo', () => this.undo());
+          return true;
+        }
         const key = T.grab ? T.grab(p, hb.key) : hb.key;
+        if (key.startsWith('pt')) this.lastPt = +key.slice(2);
         this.drag = { kind: 'handle', key, end: hb.end || key.startsWith('pt') && this.isEndPoint(p, key), sx, sy };
         if (key !== hb.key) this.app.markDirty();
         return true;
@@ -284,8 +331,22 @@ export class Editor {
   }
   isEndPoint(p, key) { const i = +key.slice(2); return i === 0 || i === p.pts.length - 1; }
 
-  move(x, y, sx, sy) {
+  move(x, y, sx, sy, shift) {
     const d = this.drag; if (!d) return;
+    if (d.kind === 'draw') {
+      const a = this.draft.a;
+      let b = [x, y];
+      const s = this.snapPoint(x, y, null);
+      this.snap = s;
+      if (s) b = [s.x, s.y];
+      else {
+        const [qx, qy] = angleSnap(a[0], a[1], x, y, shift);
+        b = this.grid && !shift ? [Math.round(qx / GRID) * GRID, Math.round(qy / GRID) * GRID] : [qx, qy];
+      }
+      this.draft.b = b; this.draft.joinB = !!s;
+      this.app.readout((s ? 'Joined · ' : '') + slopeText(a[0], a[1], b[0], b[1]), sx, sy);
+      return;
+    }
     const p = this.part(); if (!p) { this.drag = null; return; }
     if (d.kind === 'press') {
       if (Math.hypot(sx - d.sx, sy - d.sy) < 6) return;
@@ -294,20 +355,36 @@ export class Editor {
     if (d.kind === 'move') {
       let dx = Math.round(x - d.x0), dy = Math.round(y - d.y0);
       const trial = clone(d.orig); movePart(trial, dx, dy);
-      const s = this.snapEnds(trial);
+      let s = this.snapEnds(trial);
+      // a ball set down near a track sits on the track
+      if (p.type === 'ball') {
+        s = null;
+        const tol = SNAP_PX / this.app.view.s;
+        let bd = tol;
+        for (const r of this.app.layout.rails) {
+          const n = nearestOnPoly(r.path, trial.x, trial.y);
+          if (n.d < bd) { bd = n.d; s = { dx: n.x - trial.x, dy: n.y - trial.y, at: { x: n.x, y: n.y } }; }
+        }
+      }
       this.snap = null;
       if (s) { dx += s.dx; dy += s.dy; this.snap = s.at; }
       else if (this.grid) { dx = Math.round(dx / GRID) * GRID; dy = Math.round(dy / GRID) * GRID; }
       const np = clone(d.orig); movePart(np, dx, dy);
       const i = this.scene.parts.findIndex(q => q.id === np.id);
       this.scene.parts[i] = np;
-      this.app.readout(this.snap ? 'Joined' : null, sx, sy);
+      this.app.readout(this.snap ? (p.type === 'ball' ? 'On the track' : 'Joined') : null, sx, sy);
       this.app.markDirty();
     } else if (d.kind === 'handle') {
       let tx = x, ty = y;
       this.snap = null;
       if (d.end) { const s = this.snapPoint(x, y, p.id); if (s) { tx = s.x; ty = s.y; this.snap = s; } }
-      if (!this.snap && this.grid) { tx = Math.round(x / GRID) * GRID; ty = Math.round(y / GRID) * GRID; }
+      const T = TYPES[p.type];
+      let locked = false;
+      if (!this.snap && T.anchor) {
+        const a = T.anchor(p, d.key);
+        [tx, ty, locked] = angleSnap(a[0], a[1], x, y, shift);
+      }
+      if (!this.snap && !locked && this.grid) { tx = Math.round(x / GRID) * GRID; ty = Math.round(y / GRID) * GRID; }
       const txt = TYPES[p.type].drag(p, d.key, tx, ty);
       this.app.readout(this.snap ? 'Joined' : txt, sx, sy);
       this.app.markDirty();
@@ -317,9 +394,25 @@ export class Editor {
     const d = this.drag; if (!d) return;
     this.drag = null; this.snap = null;
     this.app.readout(null);
+    if (d.kind === 'draw') {
+      const { a, b } = this.draft;
+      this.draft = null;
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 24) return;
+      const t = lineTrack(this.scene, a, b);
+      this.app.markDirty(); this.commit();
+      this.select(t.id);
+      return;
+    }
     if (d.kind === 'move' || d.kind === 'handle') { this.app.markDirty(); this.commit(); this.renderInspector(); }
   }
-  cancel() { this.up(); }
+  cancel() { if (this.drag && this.drag.kind === 'draw') { this.drag = null; this.draft = null; this.snap = null; this.app.readout(null); return; } this.up(); }
+
+  setTool(t) {
+    this.tool = this.tool === t ? null : t;
+    this.cancel();
+    this.app.syncTool();
+    if (this.tool === 'draw') this.app.toast('Drag on the machine to lay a straight track. Start or end on a track to join it.');
+  }
 
   // ---------------------------------------------------------------- actions
 
@@ -390,7 +483,8 @@ export class Editor {
     else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.redo(); }
     else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); this.duplicate(); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { if (this.sel) { e.preventDefault(); this.remove(); } }
-    else if (e.key === 'Escape') this.select(null);
+    else if (e.key === 'Escape') { if (this.tool) this.setTool(this.tool); else this.select(null); }
+    else if (e.key === 't' || e.key === 'T') this.setTool('draw');
     else if (e.key === 'f' || e.key === 'F') this.flip();
     else if (e.key === 'a' || e.key === 'A') this.openCatalog();
     else if (e.key === 'g' || e.key === 'G') this.setGrid(!this.grid);
@@ -435,22 +529,42 @@ export class Editor {
     $('i-flip').hidden = !canFlip(p);
     const f = $('i-fields');
     f.innerHTML = '';
+    let group = null;
     (T.fields || []).forEach((fd, k) => {
       if (fd.when && !fd.when(p)) return;
+      if (fd.group && fd.group !== group) {
+        group = fd.group;
+        const h = document.createElement('h4'); h.className = 'fgroup'; h.textContent = group; f.appendChild(h);
+      }
       const row = document.createElement('div'); row.className = 'field';
-      if (fd.kind === 'seg') {
+      if (fd.kind === 'info') {
+        const r = fd.text(p);
+        row.className = 'info ' + r.tone; row.textContent = r.text; row.dataset.live = k;
+      } else if (fd.kind === 'text') {
+        row.className = 'ftext'; row.textContent = fd.text;
+      } else if (fd.kind === 'seg') {
         const v = fd.get(p);
         row.innerHTML = `<label>${esc(fd.label)}</label><div class="seg small">${fd.options.map(([val, txt]) =>
           `<button data-v="${esc(val)}" aria-pressed="${val === v}">${esc(txt)}</button>`).join('')}</div>`;
         for (const b of row.querySelectorAll('button')) b.onclick = () => { fd.set(this.part(), b.dataset.v); this.changed(true); };
       } else if (fd.kind === 'range') {
         const v = fd.get(p);
-        const show = x => (fd.step < 1 ? (+x).toFixed(fd.step < 0.1 ? 2 : 1) : Math.round(x)) + (fd.unit || '');
-        row.innerHTML = `<label>${esc(fd.label)} <output>${esc(show(v))}</output></label>
-          <input type="range" min="${fd.min}" max="${fd.max}" step="${fd.step}" value="${v}">`;
-        const inp = row.querySelector('input'), out = row.querySelector('output');
-        inp.oninput = () => { fd.set(this.part(), +inp.value); out.textContent = show(inp.value); this.app.markDirty(); };
+        const dp = fd.step < 0.1 ? 2 : fd.step < 1 ? 1 : 0;
+        const show = x => (+x).toFixed(dp);
+        // a slider for feel, and a box for typing an exact number
+        row.innerHTML = `<label><span>${esc(fd.label)}</span><span class="num"><input type="number" min="${fd.min}" max="${fd.max}" step="${fd.step}" value="${show(v)}" aria-label="${esc(fd.label)}"><i>${esc((fd.unit || '').trim())}</i></span></label>
+          <input type="range" min="${fd.min}" max="${fd.max}" step="${fd.step}" value="${v}" aria-label="${esc(fd.label)}">${fd.hint ? `<small class="hint">${esc(fd.hint)}</small>` : ''}`;
+        const [num, inp] = row.querySelectorAll('input');
+        const live = () => { for (const el of f.querySelectorAll('.info[data-live]')) { const r = T.fields[+el.dataset.live].text(this.part()); el.className = 'info ' + r.tone; el.textContent = r.text; } };
+        inp.oninput = () => { fd.set(this.part(), +inp.value); num.value = show(inp.value); this.app.markDirty(); live(); };
         inp.onchange = () => this.changed(false);
+        num.onchange = () => {
+          let x = +num.value;
+          if (!Number.isFinite(x)) { num.value = show(fd.get(this.part())); return; }
+          x = Math.min(fd.max, Math.max(fd.min, x));
+          fd.set(this.part(), x); num.value = show(x); inp.value = x;
+          this.changed(false); live();
+        };
       } else if (fd.kind === 'note') {
         const v = fd.get(p);
         row.innerHTML = `<label>${esc(fd.label)}</label><div class="noterow"><select>${NOTES.map(n =>
@@ -463,7 +577,7 @@ export class Editor {
       } else if (fd.kind === 'buttons') {
         row.className = 'field buttons';
         row.innerHTML = fd.items.map(([txt], i) => `<button class="ghost" data-i="${i}">${esc(txt)}</button>`).join('');
-        for (const b of row.querySelectorAll('button')) b.onclick = () => { fd.items[+b.dataset.i][1](this.part()); this.changed(true); };
+        for (const b of row.querySelectorAll('button')) b.onclick = () => { fd.items[+b.dataset.i][1](this.part(), this); this.changed(true); };
       }
       f.appendChild(row);
     });

@@ -73,6 +73,117 @@ function flipRotor(d) {
   d.mirrored = !d.mirrored;
 }
 
+// grow a part about its pivot: positions spread out, sizes grow, wire stays as thick
+function scaleAny(v, c, k) {
+  if (typeof v === 'number') return v * k;
+  if (!Array.isArray(v)) return v;
+  if (v.length && Array.isArray(v[0])) return v.map(p => scaleAny(p, c, k));
+  if (v.length >= 2 && typeof v[0] === 'number') return [c[0] + (v[0] - c[0]) * k, c[1] + (v[1] - c[1]) * k, ...v.slice(2).map(x => x * k)];
+  return v;
+}
+// a lever, bell or pendulum at its Size: scaled at compile time, so the stored
+// part never drifts however often the size changes
+export function rotorAt(p) {
+  const d = clone(p.rotor), k = p.size || 1;
+  if (k === 1) return d;
+  const c = d.pivot, S = q => [c[0] + (q[0] - c[0]) * k, c[1] + (q[1] - c[1]) * k];
+  d.masses = d.masses.map(m => { const [x, y] = S([m.x, m.y]); return m.I ? { ...m, x, y, I: m.I * k * k } : { ...m, x, y }; });
+  if (d.Iextra) d.Iextra *= k * k;
+  d.shapes = (d.shapes || []).map(sh => (sh.type === 'seg' ? { ...sh, a: S(sh.a), b: S(sh.b) } : { ...sh, c: S(sh.c), r: sh.r * k }));
+  if (d.vis) for (const key in d.vis) d.vis[key] = scaleAny(d.vis[key], c, k);
+  if (d.bell) { d.bell.c = S(d.bell.c); d.bell.r *= k; }
+  if (d.chime) { const [x0, y0] = S([d.chime.x0, d.chime.y0]), [x1, y1] = S([d.chime.x1, d.chime.y1]); Object.assign(d.chime, { x0, y0, x1, y1 }); }
+  if (d.reach) d.reach *= k;
+  return d;
+}
+// a wood block's corners at its Size and Tilt
+export function woodPts(p) {
+  const k = p.size || 1, t = (p.tilt || 0) * D;
+  if (k === 1 && !t) return p.pts;
+  const cx = p.pts.reduce((a, q) => a + q[0], 0) / p.pts.length, cy = p.pts.reduce((a, q) => a + q[1], 0) / p.pts.length;
+  const c = Math.cos(t), sn = Math.sin(t);
+  return p.pts.map(([x, y]) => { const dx = (x - cx) * k, dy = (y - cy) * k; return [r1(cx + dx * c - dy * sn), r1(cy + dx * sn + dy * c)]; });
+}
+
+// ---- a basket (whisk cone) is three points: the throat and two tips.
+// Its controls change those points relative to what is there, so the slant
+// of Summer Fantasy's own whisk mouths survives any edit.
+function basketGeo(f) {
+  const M = [(f.left[0] + f.right[0]) / 2, (f.left[1] + f.right[1]) / 2];
+  return { M, w: dist(f.left, f.right), h: dist(M, f.base), tilt: Math.atan2(M[0] - f.base[0], f.base[1] - M[1]) / D };
+}
+function setBasket(f, key, v) {
+  const { M, w, h, tilt } = basketGeo(f), B = f.base, R = q => [r1(q[0]), r1(q[1])];
+  if (key === 'w') {
+    const k = v / (w || 1);
+    f.left = R([M[0] + (f.left[0] - M[0]) * k, M[1] + (f.left[1] - M[1]) * k]);
+    f.right = R([M[0] + (f.right[0] - M[0]) * k, M[1] + (f.right[1] - M[1]) * k]);
+  } else if (key === 'h') {
+    const k = v / (h || 1), dx = (M[0] - B[0]) * (k - 1), dy = (M[1] - B[1]) * (k - 1);
+    f.left = R(add(f.left, dx, dy)); f.right = R(add(f.right, dx, dy));
+  } else if (key === 'tilt') {
+    const a = (v - tilt) * D, c = Math.cos(a), sn = Math.sin(a);
+    const rot = q => R([B[0] + (q[0] - B[0]) * c - (q[1] - B[1]) * sn, B[1] + (q[0] - B[0]) * sn + (q[1] - B[1]) * c]);
+    f.left = rot(f.left); f.right = rot(f.right);
+  }
+}
+const shiftFunnel = (f, dx, dy) => { f.base = add(f.base, dx, dy); f.left = add(f.left, dx, dy); f.right = add(f.right, dx, dy); };
+
+// ---- straight-track geometry: everything is measured from the start point,
+// so the end a ball comes in by stays joined while you change the rest
+function chord(p) {
+  const a = p.pts[0], b = last(p.pts);
+  return { a, b, dx: b[0] - a[0], dy: b[1] - a[1], L: dist(a, b) };
+}
+function reshape(p, fn) {
+  p.pts = p.pts.map(q => { const r = fn(q); return [r1(r[0]), r1(r[1])]; });
+  delete p.posts; p.autoPosts = true;
+}
+export function trackSlope(p) { const { dx, dy } = chord(p); return Math.round(Math.atan2(dy, Math.abs(dx)) / D); }
+function setTrackSlope(p, v) {
+  const { a, dx, dy } = chord(p);
+  const da = (v * D - Math.atan2(dy, Math.abs(dx))) * (dx < 0 ? -1 : 1), c = Math.cos(da), sn = Math.sin(da);
+  reshape(p, q => [a[0] + (q[0] - a[0]) * c - (q[1] - a[1]) * sn, a[1] + (q[0] - a[0]) * sn + (q[1] - a[1]) * c]);
+}
+function setTrackLength(p, v) {
+  const { a, L } = chord(p); if (L < 1) return;
+  const k = v / L;
+  reshape(p, q => [a[0] + (q[0] - a[0]) * k, a[1] + (q[1] - a[1]) * k]);
+}
+// bend: how far the middle sits off the straight line; + sags, - humps
+function bendFrame(p) {
+  const { a, b, dx, dy, L } = chord(p);
+  let nx = -dy / (L || 1), ny = dx / (L || 1);
+  if (ny < 0) { nx = -nx; ny = -ny; }
+  return { m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], nx, ny };
+}
+function trackBend(p) {
+  if (p.pts.length !== 3) return 0;
+  const { m, nx, ny } = bendFrame(p);
+  return Math.round((p.pts[1][0] - m[0]) * nx + (p.pts[1][1] - m[1]) * ny);
+}
+function setTrackBend(p, v) {
+  const { m, nx, ny } = bendFrame(p), q = [r1(m[0] + nx * v), r1(m[1] + ny * v)];
+  if (p.pts.length === 2) p.pts.splice(1, 0, q); else p.pts[1] = q;
+  delete p.posts; p.autoPosts = true;
+}
+export function slopeText(ax, ay, bx, by) {
+  const s = Math.round(Math.atan2(by - ay, Math.abs(bx - ax)) / D), L = Math.round(Math.hypot(bx - ax, by - ay));
+  return `${s === 0 ? 'level' : Math.abs(s) + '° ' + (s > 0 ? 'down' : 'up')} · ${L} px`;
+}
+
+// can a ball get round a loop from a standing start at the top of its ramp?
+// Frictionless energy says the ramp top must sit R/2 above the loop top;
+// the engine agrees (R 55 fails below a 137 px ramp, R 100 below 248).
+export function loopCheck(p) {
+  const a = p.a * D, need = p.R / 2;
+  const h = Math.cos(a) * p.ramp - p.R - p.R * Math.sin(a);
+  const minRamp = Math.ceil(((need * 1.25 + p.R + p.R * Math.sin(a)) / Math.cos(a)) / 10) * 10;
+  if (h >= need * 1.25) return { tone: 'ok', text: 'Loops, even from a standing start.' };
+  if (h >= need) return { tone: 'warn', text: `Only just. A slow ball may fall off the top. A ${minRamp} px ramp is safe.` };
+  return { tone: 'bad', text: `Won't loop from a standing start. Make the ramp ${minRamp} px, or the loop smaller.` };
+}
+
 export function nearestOnPoly(pts, x, y) {
   let best = 1e18, bx = 0, by = 0, bi = 0, bt = 0;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -137,8 +248,50 @@ const endField = (key, label, opts) => ({
 });
 const colorField = list => ({ label: 'Colour', kind: 'seg', options: list, get: p => p.color, set: (p, v) => { p.color = v; } });
 const WIRE_COLORS = [['white', 'White'], ['teal', 'Teal']];
-const range = (label, get, set, min, max, step, unit = '') => ({ label, kind: 'range', get, set, min, max, step, unit });
+const range = (label, get, set, min, max, step, unit = '', extra = {}) => ({ label, kind: 'range', get, set, min, max, step, unit, ...extra });
 const noteField = { label: 'Note', kind: 'note', get: p => p.rotor.sound.note, set: (p, v) => { p.rotor.sound.note = +v; } };
+// put fields under a heading in the inspector
+const G = (group, ...fs) => fs.map(f => ({ ...f, group }));
+const opt = p => p.opt || (p.opt = {});
+
+// ---- every part is built from a handful of engine pieces, and each piece
+// has one set of controls, shared by every part that uses it:
+//   rail    tracks, hooks, loops, the harp      shape + ends + feel
+//   coil    spirals, the whisk's tube            coilFields
+//   basket  baskets, the whisk's cone            basketFields
+//   lever   pendulum, bells, chime               swing + size
+//   solid   pads, wood blocks                    bounce, grip, size, tilt
+//   lift, drop, ball
+
+// how a rail treats a ball: bounce off it, roll along it, catch a landing
+const feelFields = d => G('Feel',
+  range('Bounce', p => +((p.opt && p.opt.e) ?? d.e).toFixed(2), (p, v) => { opt(p).e = v; }, 0, 0.8, 0.02, '', { hint: 'when a ball does not stay on' }),
+  range('Rolling drag', p => +(((p.opt && p.opt.crr) ?? d.crr) * 1000).toFixed(1), (p, v) => { opt(p).crr = v / 1000; }, 0, d.crrMax, d.crrStep),
+  ...(d.capture ? [range('Catches landings', p => (p.opt && p.opt.capture) ?? d.capture, (p, v) => { opt(p).capture = v; }, 100, 3000, 50, ' px/s', { hint: 'faster ones bounce off' })] : []),
+);
+
+const coilFields = (get, { colour = true } = {}) => G('Coil',
+  ...(colour ? [{ label: 'Colour', kind: 'seg', options: [['white', 'White'], ['teal', 'Teal'], ['whisk', 'Orange']], get: p => get(p).color || 'white', set: (p, v) => { get(p).color = v; } }] : []),
+  range('Turns', p => get(p).turns, (p, v) => { get(p).turns = v; }, 1.5, 24, 0.5),
+  range('Height', p => Math.round(get(p).bottom - get(p).top), (p, v) => { get(p).bottom = get(p).top + v; }, 50, 1000, 5, ' px'),
+  range('Width', p => get(p).coilR, (p, v) => { const h = get(p); h.coilR = v; h.R = Math.max(3, Math.round(v * 0.25)); }, 12, 40, 1, ' px'),
+  range('Lean', p => Math.round(get(p).lean || 0), (p, v) => { get(p).lean = v; }, -300, 300, 5, ' px', { hint: 'how far the bottom sits from the top' }),
+  range('Time to fall', p => get(p).dur, (p, v) => { get(p).dur = v; }, 0.3, 5, 0.1, ' s'),
+  { label: 'Winds', kind: 'seg', options: [['1', 'Right'], ['-1', 'Left']], get: p => String(get(p).dir || 1), set: (p, v) => { get(p).dir = +v; } },
+);
+
+const basketFields = get => G('Basket',
+  range('Width', p => Math.round(basketGeo(get(p)).w), (p, v) => setBasket(get(p), 'w', v), 40, 300, 2, ' px'),
+  range('Depth', p => Math.round(basketGeo(get(p)).h), (p, v) => setBasket(get(p), 'h', v), 30, 240, 2, ' px'),
+  range('Tilt', p => Math.round(basketGeo(get(p)).tilt), (p, v) => setBasket(get(p), 'tilt', v), -45, 45, 1, '°'),
+  range('Prongs', p => get(p).prongs, (p, v) => { get(p).prongs = v; }, 3, 18, 1),
+  range('Soak', p => get(p).damp, (p, v) => { get(p).damp = v; }, 0.5, 12, 0.5, '', { hint: 'how fast the prongs soak up a bounce' }),
+  range('Centring', p => get(p).pull, (p, v) => { get(p).pull = v; }, 0, 150, 5, '', { hint: 'how hard it pulls a ball to the middle' }),
+  range('Throat', p => get(p).throat, (p, v) => { get(p).throat = v; }, 8, 48, 1, ' px'),
+);
+
+const sizeField = range('Size', p => p.size || 1, (p, v) => { p.size = v === 1 ? undefined : v; }, 0.5, 2, 0.05, '×');
+const frictionField = range('Swing friction', p => p.rotor.damp, (p, v) => { p.rotor.damp = v; }, 0.05, 2, 0.05);
 
 // ---------------------------------------------------------------- part types
 //
@@ -161,7 +314,7 @@ const rotorPart = (label, cat, prefix, tid, blurb, fields = []) => ({
   move: (p, dx, dy) => shiftRotor(p.rotor, dx, dy),
   flip: p => flipRotor(p.rotor),
   compile(p, out) {
-    const d = p.rotor; d.id = p.id;
+    const d = rotorAt(p); d.id = p.id;
     out.rotor(p, d);
     if (d.bell) out.deco.bells.push({ c: d.bell.c, r: d.bell.r, id: p.id });
     if (d.chime) { const { side, ...ch } = d.chime; out.deco.chimes.push({ ...ch, hang: [(ch.x0 + ch.x1) / 2, ch.y0 - 25], id: p.id }); }
@@ -173,7 +326,8 @@ const rotorPart = (label, cat, prefix, tid, blurb, fields = []) => ({
 export const TYPES = {
   track: {
     label: 'Track', cat: 'Tracks', prefix: 'T', blurb: 'Twin-wire track. Drag the dots to bend it; drop its end on another track to join them.',
-    create: (x, y) => ({ color: 'white', pts: [[x - 140, y - 14], [x, y], [x + 140, y + 14]], start: { type: 'auto' }, end: { type: 'auto' }, autoPosts: true, opt: { capture: 600 } }),
+    // a straight run, 300 px at a 5 degree fall
+    create: (x, y) => ({ color: 'white', pts: [[x - 150, y - 13], [x + 150, y + 13]], start: { type: 'auto' }, end: { type: 'auto' }, autoPosts: true, opt: { capture: 600 } }),
     move(p, dx, dy) {
       p.pts = p.pts.map(q => add(q, dx, dy));
       if (p.posts) p.posts = p.posts.map(q => add(q, dx, dy));
@@ -221,17 +375,44 @@ export const TYPES = {
       p.pts[i] = [r1(x), r1(y)];
       // posts traced from the photo no longer fit a reshaped track
       delete p.posts; p.autoPosts = true;
-      const a = p.pts[Math.max(0, i - 1)], b = p.pts[Math.min(p.pts.length - 1, i + 1)];
-      return `${Math.round(Math.atan2(b[1] - a[1], b[0] - a[0]) / D)}° slope`;
+      const a = p.pts[i === 0 ? 1 : i - 1], b = p.pts[i];
+      return i === 0 ? slopeText(b[0], b[1], a[0], a[1]) : slopeText(a[0], a[1], b[0], b[1]);
     },
+    // the neighbour a dragged point's angle is measured from
+    anchor: (p, key) => { const i = +key.slice(2); return p.pts[i === 0 ? 1 : i - 1]; },
+    shapeable: p => TYPES.track.editable(p) && !p.harpDeco,
     fields: [
-      colorField(WIRE_COLORS),
-      endField('start', 'Start', [['auto', 'Auto'], ['stop', 'Stop'], ['open', 'Open']]),
-      endField('end', 'End', [['auto', 'Auto'], ['open', 'Fly off'], ['drop', 'Drop'], ['stop', 'Stop']]),
-      { kind: 'buttons', when: p => TYPES.track.editable(p), items: [
-        ['Add a point', p => { const i = p.pts.length - 2; TYPES.track.grab(p, 'ins' + i); }],
-        ['Remove a point', p => { if (p.pts.length > 2) { p.pts.splice(p.pts.length - 2, 1); delete p.posts; p.autoPosts = true; } }],
-      ] },
+      ...G('Shape',
+        { ...range('Length', p => Math.round(chord(p).L), setTrackLength, 30, 2000, 5, ' px', { hint: 'start to end, stretched from the start' }), when: p => TYPES.track.shapeable(p) },
+        { ...range('Slope', trackSlope, setTrackSlope, -85, 85, 1, '°', { hint: '+ falls from start to end' }), when: p => TYPES.track.shapeable(p) },
+        { ...range('Bend', trackBend, setTrackBend, -200, 200, 1, ' px', { hint: '+ sags in the middle, - humps' }), when: p => TYPES.track.shapeable(p) && p.pts.length <= 3 },
+        { kind: 'buttons', when: p => TYPES.track.shapeable(p), items: [
+          ['Straighten', p => { p.pts = [p.pts[0], last(p.pts)]; delete p.posts; p.autoPosts = true; }],
+          ['Reverse', p => {
+            p.pts.reverse(); [p.start, p.end] = [p.end, p.start];
+            if (p.start && p.start.type === 'drop') p.start = { type: 'stop', e: 0.3 };
+            if (p.opt && p.opt.side) p.opt.side = p.opt.side === 'L' ? 'R' : 'L';
+            delete p.posts; p.autoPosts = true;
+          }],
+        ] },
+        { kind: 'buttons', when: p => TYPES.track.editable(p), items: [
+          ['Add a point', p => { const i = p.pts.length - 2; TYPES.track.grab(p, 'ins' + i); }],
+          ['Remove a point', (p, ed) => {
+            if (p.pts.length <= 2) return;
+            let i = ed && ed.lastPt;
+            if (!(i > 0 && i < p.pts.length - 1)) i = Math.floor(p.pts.length / 2);
+            p.pts.splice(i, 1); delete p.posts; p.autoPosts = true;
+            if (ed) ed.lastPt = null;
+          }],
+        ] },
+        { kind: 'text', when: p => TYPES.track.editable(p), text: 'Double-click a dot to remove it. Hold Shift while you drag to lock the angle to 5° steps.' },
+      ),
+      ...G('Ends',
+        endField('start', 'Start', [['auto', 'Auto'], ['stop', 'Stop'], ['open', 'Open']]),
+        endField('end', 'End', [['auto', 'Auto'], ['open', 'Fly off'], ['drop', 'Drop'], ['stop', 'Stop']]),
+      ),
+      ...feelFields({ e: 0.32, crr: 0.0045, crrMax: 30, crrStep: 0.5, capture: 260 }),
+      ...G('Look', colorField(WIRE_COLORS)),
     ],
   },
 
@@ -242,7 +423,7 @@ export const TYPES = {
     flip(p) { p.a0 = 180 - p.a0; p.a1 = 180 - p.a1; },
     compile(p, out) {
       out.rail(p, { color: p.color, look: 'hook', path: curvePath(p), smooth: false, side: p.a1 > p.a0 ? 'R' : 'L',
-        inner: true, capture: 5000, crr: 0.12, start: p.start, end: p.end },
+        inner: true, capture: 5000, crr: 0.12, start: p.start, end: p.end, ...p.opt },
       { start: { type: 'open' }, end: { type: 'open' } });
     },
     ends: p => railEnds(curvePath(p)),
@@ -260,9 +441,19 @@ export const TYPES = {
       return `${Math.abs(Math.round(p.a1 - p.a0))}° turn`;
     },
     fields: [
-      colorField(WIRE_COLORS),
-      range('Size', p => p.R, (p, v) => { p.R = v; }, 16, 120, 1, ' px'),
-      endField('end', 'End', [['auto', 'Auto'], ['open', 'Fly off'], ['drop', 'Drop'], ['stop', 'Stop']]),
+      ...G('Shape',
+        range('Size', p => p.R, (p, v) => { p.R = v; }, 16, 160, 1, ' px'),
+        range('Turn', p => Math.abs(Math.round(p.a1 - p.a0)), (p, v) => { p.a1 = p.a0 + Math.sign((p.a1 - p.a0) || 1) * v; }, 20, 340, 5, '°'),
+        range('Rotate', p => ((Math.round(p.a0) % 360) + 540) % 360 - 180, (p, v) => {
+          const d = v - (((Math.round(p.a0) % 360) + 540) % 360 - 180); p.a0 += d; p.a1 += d;
+        }, -180, 180, 5, '°'),
+      ),
+      ...G('Ends',
+        endField('start', 'Start', [['auto', 'Auto'], ['stop', 'Stop'], ['open', 'Open']]),
+        endField('end', 'End', [['auto', 'Auto'], ['open', 'Fly off'], ['drop', 'Drop'], ['stop', 'Stop']]),
+      ),
+      ...feelFields({ e: 0.32, crr: 0.12, crrMax: 300, crrStep: 5 }),
+      ...G('Look', colorField(WIRE_COLORS)),
     ],
   },
 
@@ -273,7 +464,7 @@ export const TYPES = {
     flip(p) { p.dir = -(p.dir || 1); },
     compile(p, out) {
       out.rail(p, { color: p.color, look: 'chute', path: loopPath(p).path, smooth: false, side: p.dir < 0 ? 'L' : 'R',
-        inner: true, capture: 5000, crr: 0.03, start: p.start, end: p.end },
+        inner: true, capture: 5000, crr: 0.03, start: p.start, end: p.end, ...p.opt },
       { start: { type: 'stop', e: 0.3 }, end: { type: 'open' } });
     },
     ends: p => railEnds(loopPath(p).path),
@@ -288,10 +479,16 @@ export const TYPES = {
       return `Ramp ${p.ramp} px`;
     },
     fields: [
-      colorField(WIRE_COLORS),
-      range('Loop size', p => p.R, (p, v) => { p.R = v; }, 30, 130, 1, ' px'),
-      range('Ramp', p => p.ramp, (p, v) => { p.ramp = v; }, 60, 900, 10, ' px'),
-      range('Ramp angle', p => p.a, (p, v) => { p.a = v; }, 5, 75, 1, '°'),
+      { kind: 'info', text: loopCheck },
+      ...G('Shape',
+        range('Loop size', p => p.R, (p, v) => { p.R = v; }, 30, 130, 1, ' px'),
+        range('Ramp', p => p.ramp, (p, v) => { p.ramp = v; }, 60, 900, 10, ' px'),
+        range('Ramp angle', p => p.a, (p, v) => { p.a = v; }, 5, 75, 1, '°'),
+        range('Run-out', p => p.sweep, (p, v) => { p.sweep = v; }, 380, 620, 5, '°', { hint: 'how far the track carries on past the loop' }),
+      ),
+      ...G('Ends', endField('end', 'End', [['auto', 'Auto'], ['open', 'Fly off'], ['drop', 'Drop'], ['stop', 'Stop']])),
+      ...feelFields({ e: 0.32, crr: 0.03, crrMax: 100, crrStep: 1 }),
+      ...G('Look', colorField(WIRE_COLORS)),
     ],
   },
 
@@ -317,11 +514,8 @@ export const TYPES = {
       return `${Math.round(h.bottom - h.top)} px tall`;
     },
     fields: [
-      { label: 'Colour', kind: 'seg', options: [['white', 'White'], ['teal', 'Teal'], ['whisk', 'Orange']], get: p => p.coil.color || 'white', set: (p, v) => { p.coil.color = v; } },
-      range('Turns', p => p.coil.turns, (p, v) => { p.coil.turns = v; }, 1.5, 24, 0.5),
-      range('Width', p => p.coil.coilR, (p, v) => { p.coil.coilR = v; p.coil.R = Math.max(3, Math.round(v * 0.25)); }, 12, 40, 1, ' px'),
-      range('Time to fall', p => p.coil.dur, (p, v) => { p.coil.dur = v; }, 0.3, 5, 0.1, ' s'),
-      { label: 'Catch from above', kind: 'seg', options: [['on', 'On'], ['off', 'Off']], get: p => (p.mouth ? 'on' : 'off'), set: (p, v) => { p.mouth = v === 'on'; } },
+      ...coilFields(p => p.coil),
+      ...G('Mouth', { label: 'Catch from above', kind: 'seg', options: [['on', 'On'], ['off', 'Off']], get: p => (p.mouth ? 'on' : 'off'), set: (p, v) => { p.mouth = v === 'on'; } }),
     ],
   },
 
@@ -350,21 +544,40 @@ export const TYPES = {
       out.funnel(p, { id: p.id, ...p.funnel, helix: hid, walls: [] });
     },
     ends(p) { const e = helixEnds(p.coil); return [{ x: e.exit[0], y: e.exit[1], kind: 'exit' }]; },
-    fields: [
-      range('Turns', p => p.coil.turns, (p, v) => { p.coil.turns = v; }, 2, 16, 0.5),
-      range('Time to fall', p => p.coil.dur, (p, v) => { p.coil.dur = v; }, 0.3, 4, 0.1, ' s'),
-    ],
+    // a whisk is a basket on top of a coil: it gets both sets of controls
+    fields: [...basketFields(p => p.funnel), ...coilFields(p => p.coil, { colour: false })],
   },
 
-  pendulum: rotorPart('Pendulum', 'Motion', 'P', 'PC', 'A randomizer: whichever way it leans when a ball lands decides where the ball goes.', [
+  basket: {
+    label: 'Basket', cat: 'Tracks', prefix: 'BK', blurb: 'A cone of springy prongs that catches a ball and lets it out of the throat. Put a spiral under the throat and it feeds the spiral, which is all a whisk is.',
+    create: (x, y) => ({ funnel: { base: [x, y + 50], left: [x - 70, y - 40], right: [x + 70, y - 40], prongs: 12, damp: 5, pull: 40, throat: 26, wallMat: { e: 0.15, mu: 0.3, mat: 'whisk' } } }),
+    move(p, dx, dy) { shiftFunnel(p.funnel, dx, dy); },
+    flip(p) { const f = p.funnel, c = f.base[0]; [f.left, f.right] = [flipX(f.right, c), flipX(f.left, c)]; },
+    compile(p, out) { out.funnel(p, { id: p.id, ...p.funnel, helix: null, findCoil: true, walls: [] }); },
+    ends: p => [{ x: p.funnel.base[0], y: p.funnel.base[1], kind: 'throat' }],
+    handles(p) { const f = p.funnel; return [{ key: 'left', x: f.left[0], y: f.left[1] }, { key: 'right', x: f.right[0], y: f.right[1] }]; },
+    drag(p, key, x, y) {
+      const f = p.funnel;
+      f[key] = [r1(x), r1(y)];
+      // keep the tips either side of the throat, so the cone stays a cone
+      if (f.left[0] > f.base[0] - 10) f.left[0] = f.base[0] - 10;
+      if (f.right[0] < f.base[0] + 10) f.right[0] = f.base[0] + 10;
+      const g = basketGeo(f);
+      return `${Math.round(g.w)} px wide · ${Math.round(g.h)} deep`;
+    },
+    fields: basketFields(p => p.funnel),
+  },
+
+  pendulum: rotorPart('Pendulum', 'Motion', 'P', 'PC', 'A randomizer: whichever way it leans when a ball lands decides where the ball goes.', G('Swing',
     range('Weight', p => p.rotor.masses[0].m, (p, v) => {
       const m = p.rotor.masses[0], R = (p.rotor.vis && p.rotor.vis.discR) || 40;
       m.m = v; m.I = 0.5 * v * R * R;
-    }, 1, 10, 0.5),
-    range('Friction', p => p.rotor.damp, (p, v) => { p.rotor.damp = v; }, 0.05, 1.5, 0.05),
-  ]),
-  bell: rotorPart('Bell', 'Sound', 'B', 'LBB', 'A ball rolls down the arm and tips it; the striker swings back and rings the bell.', [noteField]),
-  chime: rotorPart('Chime', 'Sound', 'K', 'CHM', 'A tubular chime. The ball tips the arm and the hammer swings back into the tube.', [noteField]),
+    }, 1, 10, 0.5, '', { hint: 'heavier swings slower and kicks harder' }),
+    frictionField,
+    sizeField,
+  )),
+  bell: rotorPart('Bell', 'Sound', 'B', 'LBB', 'A ball rolls down the arm and tips it; the striker swings back and rings the bell.', [...G('Sound', noteField), ...G('Swing', sizeField, frictionField)]),
+  chime: rotorPart('Chime', 'Sound', 'K', 'CHM', 'A tubular chime. The ball tips the arm and the hammer swings back into the tube.', [...G('Sound', noteField), ...G('Swing', sizeField, frictionField)]),
   gate: { ...rotorPart('Cradle gate', 'Motion', 'G', 'TIP', 'Holds balls back until enough of them lean on it.'), hidden: true },
 
   wood: {
@@ -379,14 +592,24 @@ export const TYPES = {
       // keep the top face first
       const f = p.pts.map(q => flipX(q, c));
       p.pts = [f[1], f[0], f[3], f[2]];
+      if (p.tilt) p.tilt = -p.tilt;
     },
     compile(p, out) {
-      const [p0, p1, p2, p3] = p.pts;
+      const pts = woodPts(p), [p0, p1, p2, p3] = pts;
       for (const [a, b] of [[p0, p1], [p1, p2], [p3, p0]]) out.solid(p, { type: 'seg', a, b, r: 1, e: p.e, mu: p.mu, mat: 'wood' });
-      out.deco.woods.push({ pts: p.pts, id: p.id });
+      out.deco.woods.push({ pts, id: p.id });
     },
     ends: () => [],
-    fields: [],
+    fields: [
+      ...G('Shape',
+        range('Size', p => p.size || 1, (p, v) => { p.size = v === 1 ? undefined : v; }, 0.5, 3, 0.05, '×'),
+        range('Tilt', p => p.tilt || 0, (p, v) => { p.tilt = v || undefined; }, -60, 60, 1, '°'),
+      ),
+      ...G('Feel',
+        range('Bounce', p => p.e, (p, v) => { p.e = v; }, 0, 0.9, 0.02),
+        range('Grip', p => p.mu, (p, v) => { p.mu = v; }, 0, 1, 0.05),
+      ),
+    ],
   },
 
   pad: {
@@ -416,8 +639,14 @@ export const TYPES = {
       return `${p.w} px · ${p.tilt}°`;
     },
     fields: [
-      range('Bounce', p => p.e, (p, v) => { p.e = v; }, 0.3, 1, 0.02),
-      range('Tilt', p => p.tilt, (p, v) => { p.tilt = v; }, -40, 40, 1, '°'),
+      ...G('Shape',
+        range('Width', p => Math.round(p.w), (p, v) => { p.w = v; p.dw = v + 2; }, 30, 200, 2, ' px'),
+        range('Tilt', p => p.tilt, (p, v) => { p.tilt = v; }, -60, 60, 1, '°'),
+      ),
+      ...G('Feel',
+        range('Bounce', p => p.e, (p, v) => { p.e = v; }, 0.3, 1, 0.02, '', { hint: '1 gives back everything a ball brings' }),
+        range('Grip', p => p.mu ?? 0.02, (p, v) => { p.mu = v; }, 0, 0.6, 0.02),
+      ),
     ],
   },
 
@@ -469,7 +698,10 @@ export const TYPES = {
       if (p.deco.liftGuide) p.deco.liftGuide[0][1] += dy;
       return `Lift ${Math.round(L.bottom[1] - L.top[1])} px`;
     },
-    fields: [range('Speed', p => p.lift.speed, (p, v) => { p.lift.speed = v; }, 8, 70, 1)],
+    fields: G('Lift',
+      range('Speed', p => p.lift.speed, (p, v) => { p.lift.speed = v; }, 8, 70, 1),
+      range('Height', p => Math.round(p.lift.bottom[1] - p.lift.top[1]), (p, v) => { TYPES.lift.drag(p, 'top', p.lift.top[0], p.lift.bottom[1] - v); }, 220, 1400, 10, ' px'),
+    ),
   },
 
   drop: {
@@ -478,7 +710,16 @@ export const TYPES = {
     move(p, dx, dy) { p.x += dx; p.y += dy; },
     compile(p, out) { out.spawn(p, { id: p.id, x: p.x, y: p.y, every: p.every }); },
     ends: p => [{ x: p.x, y: p.y, kind: 'drop' }],
-    fields: [range('Every', p => p.every, (p, v) => { p.every = v; }, 0.3, 5, 0.1, ' s')],
+    fields: [range('Every', p => p.every, (p, v) => { p.every = v; }, 0.3, 5, 0.1, ' s', { hint: 'how often it lets the next ball go' })],
+  },
+
+  ball: {
+    label: 'Ball', cat: 'Motion', prefix: 'BL', blurb: 'One ball, placed by hand. It starts where you put it: on a track it rolls from there, in the air it drops. With no drop or lift to send it to, a lost ball comes back here.',
+    create: (x, y) => ({ x, y, tint: 'auto' }),
+    move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
+    compile(p, out) { out.ball(p, { id: p.id, x: p.x, y: p.y, tint: p.tint === 'auto' ? undefined : p.tint }); },
+    ends: () => [],
+    fields: [{ label: 'Colour', kind: 'seg', options: [['auto', 'Auto'], ['red', 'Red'], ['gold', 'Gold'], ['blue', 'Blue'], ['green', 'Green'], ['steel', 'Steel']], get: p => p.tint || 'auto', set: (p, v) => { p.tint = v; } }],
   },
 
   frame: {
@@ -506,17 +747,17 @@ export const TYPES = {
 // a harp is a track with rods; it only needs its own entry to appear in the catalog
 for (const k of ['move', 'flip', 'compile', 'ends', 'fields']) TYPES.harp[k] = TYPES.track[k];
 
-export const CATALOG = ['track', 'curve', 'loop', 'spiral', 'whisk', 'pendulum', 'lift', 'drop', 'bell', 'chime', 'wood', 'pad', 'harp'];
+export const CATALOG = ['track', 'curve', 'loop', 'spiral', 'basket', 'whisk', 'pendulum', 'lift', 'drop', 'ball', 'bell', 'chime', 'wood', 'pad', 'harp'];
 
 // ---------------------------------------------------------------- compiling
 
 function builder() {
   const out = {
-    rails: [], rotors: [], helices: [], funnels: [], solids: [], lift: null, spawns: [],
+    rails: [], rotors: [], helices: [], funnels: [], solids: [], lift: null, spawns: [], balls: [],
     deco: { bells: [], chimes: [], pads: [], woods: [], plates: [], harps: [] },
     own: {}, pickup: null,
   };
-  const own = p => out.own[p.id] || (out.own[p.id] = { rails: [], rotors: [], helices: [], funnels: [], solids: [], lift: false, spawns: [] });
+  const own = p => out.own[p.id] || (out.own[p.id] = { rails: [], rotors: [], helices: [], funnels: [], solids: [], lift: false, spawns: [], balls: [] });
   out.rail = (p, def, dflt) => { const r = { id: p.id, ...def }; Object.defineProperty(r, '_dflt', { value: dflt }); out.rails.push(r); own(p).rails.push(r.id); };
   out.rotor = (p, d) => { out.rotors.push(d); own(p).rotors.push(d.id); };
   out.helix = (p, h) => { out.helices.push(h); own(p).helices.push(h.id); };
@@ -524,6 +765,7 @@ function builder() {
   out.solid = (p, s) => { out.solids.push(s); own(p).solids.push(out.solids.length - 1); };
   out.setLift = (p, L) => { out.lift = L; own(p).lift = true; };
   out.spawn = (p, s) => { out.spawns.push(s); own(p).spawns.push(s.id); };
+  out.ball = (p, b) => { out.balls.push(b); own(p).balls.push(b.id); };
   return out;
 }
 
@@ -555,7 +797,7 @@ export function compile(scene) {
   d.chime = d.chimes[0]; d.harp = d.harps[0]; d.wood = d.woods[0] && d.woods[0].pts;
   return {
     rails: out.rails, rotors: out.rotors, helices: out.helices, funnels: out.funnels, solids: out.solids,
-    lift: out.lift, spawns: out.spawns, deco: d,
+    lift: out.lift, spawns: out.spawns, balls: out.balls, deco: d,
     bounds, fit, size: [Math.max(fit[2], 10), Math.max(fit[3], 10)],
     respawnRail: out.lift && out.lift.pickup ? out.lift.pickup : null,
     own: out.own,
@@ -631,6 +873,16 @@ function resolve(out) {
     if (best) Object.assign(h.exit, { rail: best.o.id, at: [best.n.x, best.n.y], auto: true });
   }
 
+  // a basket feeds the coil under its throat, if there is one
+  for (const f of out.funnels) if (f.findCoil) {
+    delete f.findCoil;
+    let bd = HELIX_TOL;
+    for (const h of out.helices) {
+      const m = helixEnds(h).mouth, d = dist(m, f.base);
+      if (d < bd && m[1] > f.base[1] - 20) { bd = d; f.helix = h.id; }
+    }
+  }
+
   // which track feeds the lift
   if (out.lift) {
     const L = out.lift, pk = railById[L.pickup];
@@ -653,6 +905,7 @@ function extents(out) {
   for (const s of out.solids) if (s.a) { P(s.a[0], s.a[1]); P(s.b[0], s.b[1]); }
   if (out.lift) { const L = out.lift; P(L.top[0] - L.R - L.pinLen, L.top[1] - L.R - L.pinLen); P(L.bottom[0] + L.R + L.pinLen, L.bottom[1] + L.R + L.pinLen); }
   for (const s of out.spawns) P(s.x, s.y);
+  for (const b of out.balls) P(b.x, b.y);
   if (x0 > x1) { x0 = 0; y0 = 0; x1 = 800; y1 = 600; }
   return { x0, y0, x1, y1 };
 }
@@ -752,6 +1005,11 @@ export function newPart(scene, type, x, y) {
   const p = { id: uniqueId(scene, T.prefix), type: realType, ...body };
   if (type === 'harp') p.name = 'Harp ' + p.id.replace(/\D/g, '');
   scene.parts.push(p);
+  return p;
+}
+export function lineTrack(scene, a, b) {
+  const p = newPart(scene, 'track', 0, 0);
+  p.pts = [[r1(a[0]), r1(a[1])], [r1(b[0]), r1(b[1])]];
   return p;
 }
 export function duplicatePart(scene, p) {

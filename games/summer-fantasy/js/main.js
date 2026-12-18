@@ -5,7 +5,7 @@ import { World, BALL_R, DT } from './engine.js';
 import { Renderer, PALETTES } from './render.js';
 import { StudioRenderer } from './studio.js';
 import { Sound } from './audio.js';
-import { compile, PRESETS, deserialize } from './scene.js';
+import { compile, PRESETS, deserialize, rotorAt } from './scene.js';
 import { Editor } from './editor.js';
 
 const q = new URLSearchParams(location.search);
@@ -84,9 +84,20 @@ function rebuild() {
 
 function transfer(old, w) {
   const map = new Map();
+  const defs = new Map((w.layout.balls || []).map(d => [d.id, d])), seen = new Set();
   for (const b of old.balls) {
+    let def = null;
+    if (b.part) {
+      def = defs.get(b.part);
+      if (!def || seen.has(def.id)) continue;          // its part was deleted
+      seen.add(def.id);
+      if (def.x !== b.home.x || def.y !== b.home.y) {  // its part was moved: the ball goes too
+        const n = w.addPlaced(def); n.id = b.id; map.set(b, n); continue;
+      }
+    }
     const n = w.addBall(b.x, b.y);
-    for (const k of ['id', 'vx', 'vy', 'w', 'z', 'still', 'funnelT', 'lastHarp', 'trail', 'u', 'v', 'hx0', 'hy0', 'waitT', 'spawn']) if (b[k] !== undefined) n[k] = b[k];
+    for (const k of ['id', 'vx', 'vy', 'w', 'z', 'still', 'funnelT', 'lastHarp', 'trail', 'u', 'v', 'hx0', 'hy0', 'waitT', 'spawn', 'rest']) if (b[k] !== undefined) n[k] = b[k];
+    if (def) { n.part = def.id; n.home = def; n.tint = def.tint; }
     map.set(b, n);
     if (b.state === 'rail') {
       const r = w.railById[b.rail.id];
@@ -105,6 +116,8 @@ function transfer(old, w) {
       if (b.funnel) n.funnel = w.funnels.find(f => f.id === b.funnel.id) || null;
     }
   }
+  // a ball part added just now
+  for (const d of defs.values()) if (!seen.has(d.id)) { const n = w.addPlaced(d); n.id = Math.max(0, ...w.balls.map(o => o.id)) + 1; }
   for (const r of w.rotors) { const o = old.rotorById[r.id]; if (o) { r.theta = o.theta; r.omega = o.omega; r.transform(); } }
   if (w.lift && old.lift) { w.lift.offset = old.lift.offset % w.lift.Lc; w.lift.update(0); }
   for (const s of w.spawns) { const o = old.spawns.find(x => x.id === s.id); if (o) s.t = o.t; }
@@ -113,6 +126,18 @@ function transfer(old, w) {
   app.follow = map.get(app.follow) || null;
   app.held = map.get(app.held) || null;
 }
+
+// every ball back to where it starts, every lever at rest
+function reset() {
+  if (app.dirty) { app.dirty = false; rebuild(); }
+  const auto = app.world.balls.filter(b => !b.part).length;
+  const w = new World(app.layout, { seed: (Math.random() * 1e9) | 0 });
+  w.populate(auto);
+  app.world = w; app.follow = null; app.held = null;
+  makeRenderer(); syncCount();
+  toast('Back to the start');
+}
+app.reset = reset;
 
 app.markDirty = () => { app.dirty = true; };
 app.saved = () => {
@@ -207,7 +232,7 @@ app.closeSheets = () => {
 app.preview = p => {
   if (!p || !p.rotor || !p.rotor.sound) return;
   sound.unlock();
-  const d = p.rotor, n = d.sound.note;
+  const d = rotorAt(p), n = d.sound.note;
   if (d.sound.kind === 'bell' && d.bell) { sound.tap({ what: 'bell', note: n, id: p.id + ':try', x: d.bell.c[0], y: d.bell.c[1] }); app.renderer.event && app.renderer.event({ type: 'tap', what: 'bell', note: n, id: p.id, x: d.bell.c[0], y: d.bell.c[1] }); }
   if (d.sound.kind === 'chime' && d.chime) { const c = d.chime; sound.tap({ what: 'chime', note: n, id: p.id + ':try', x: (c.x0 + c.x1) / 2, y: c.y0 }); }
 };
@@ -260,12 +285,12 @@ canvas.addEventListener('pointerdown', e => {
 });
 canvas.addEventListener('pointermove', e => {
   if (!pointers.has(e.pointerId)) {
-    if (app.mode === 'build' && e.pointerType === 'mouse') canvas.style.cursor = editor.hit(...toWorld(e.clientX, e.clientY)) ? 'pointer' : '';
+    if (app.mode === 'build' && e.pointerType === 'mouse') canvas.style.cursor = editor.tool ? '' : editor.hit(...toWorld(e.clientX, e.clientY)) ? 'pointer' : '';
     return;
   }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (!gesture) return;
-  if (gesture.kind === 'edit') { const [wx, wy] = toWorld(e.clientX, e.clientY); editor.move(wx, wy, e.clientX, e.clientY); return; }
+  if (gesture.kind === 'edit') { const [wx, wy] = toWorld(e.clientX, e.clientY); editor.move(wx, wy, e.clientX, e.clientY, e.shiftKey); return; }
   if (gesture.kind === 'pinch' && pointers.size >= 2) {
     const [a, b] = [...pointers.values()];
     const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
@@ -336,7 +361,7 @@ function setMode(m) {
   $('build-dock').hidden = m !== 'build';
   app.closeSheets(); hideHint();
   release(); app.follow = null;
-  if (m === 'play') { editor.select(null); $('selbar').hidden = true; }
+  if (m === 'play') { editor.select(null); $('selbar').hidden = true; if (editor.tool) editor.setTool(editor.tool); }
   else if (!store.get('sf.built')) { store.set('sf.built', '1'); toast('Drag a part to move it. Pull its dots to reshape it.'); }
   makeRenderer(); syncWarn(); syncMenu(); syncPlay();
 }
@@ -359,6 +384,14 @@ function syncPlay() {
 function togglePlay() { app.playing = !app.playing; sound.setPaused(!app.playing); syncPlay(); }
 $('play').onclick = togglePlay;
 $('sim').onclick = togglePlay;
+$('reset').onclick = reset;
+$('reset-b').onclick = reset;
+$('draw').onclick = () => editor.setTool('draw');
+app.syncTool = () => {
+  $('draw').setAttribute('aria-pressed', String(editor.tool === 'draw'));
+  document.body.dataset.tool = editor.tool || '';
+  canvas.style.cursor = '';
+};
 $('speed').onclick = () => {
   app.speed = SPEEDS[(SPEEDS.indexOf(app.speed) + 1) % SPEEDS.length];
   $('speed').textContent = (app.speed === 0.5 ? '½' : app.speed) + '×';
@@ -402,6 +435,7 @@ addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey) return;
   if (e.key === ' ') { e.preventDefault(); togglePlay(); }
   else if (e.key === 'm' || e.key === 'M') $('sound').click();
+  else if (e.key === 'r' || e.key === 'R') reset();
   else if (e.key === '0') { app.follow = null; target = fitView(); }
   else if (e.key === 'b' || e.key === 'B') setMode(app.mode === 'play' ? 'build' : 'play');
   else if (e.key === '+' || e.key === '=') zoomAt(view.W / 2, view.H / 2, 1.25);
@@ -539,6 +573,7 @@ function frame(now) {
     sel: build ? editor.outline() : null,
     handles: build ? editor.handles() : null,
     snap: build ? editor.snap : null,
+    draft: build ? editor.draft : null,
     overlay: refImg && refImg.complete ? c => { c.globalAlpha = refAlpha; c.drawImage(refImg, 0, 0, 1737, 1158); c.globalAlpha = 1; } : null,
   });
 

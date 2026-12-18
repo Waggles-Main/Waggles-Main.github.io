@@ -9,6 +9,8 @@ const TAU = Math.PI * 2;
 const INK = '#1c1c1e';
 const PAPER = '#f4f3ef';
 const ACCENT = '#ff5722';
+// colours a placed ball can be given
+export const TINTS = { red: '#ef4444', gold: '#f59e0b', blue: '#0ea5e9', green: '#10b981', steel: '#94a3b8' };
 const PENTA = [0, 2, 4, 7, 9];
 export const harpNote = i => 72 + 12 * Math.floor(i / 5) + PENTA[i % 5];
 
@@ -538,18 +540,20 @@ export class StudioRenderer {
   // ---------------------------------------------------------------- balls
 
   drawBalls(ctx, view, opts, dt) {
-    const cols = this.P.balls;
+    const pal = this.P.balls, col = b => (b.tint && TINTS[b.tint]) || pal[b.id % pal.length];
     for (const b of this.world.balls) {
       if (b.state === 'wait') { this.trails.delete(b); continue; }
       let tr = this.trails.get(b);
       if (!tr) { tr = []; this.trails.set(b, tr); }
+      // a ball sent back to the start jumps: start its trail again there
+      if (tr.length && Math.hypot(b.x - tr[tr.length - 2], b.y - tr[tr.length - 1]) > 90) tr.length = 0;
       if (dt > 0) { tr.push(b.x, b.y); if (tr.length > 16) tr.splice(0, 2); }
       if (tr.length >= 6) {
         const n = tr.length;
         if (Math.hypot(tr[n - 2] - tr[0], tr[n - 1] - tr[1]) > 18) {
           ctx.beginPath(); ctx.moveTo(tr[0], tr[1]);
           for (let i = 2; i < n; i += 2) ctx.lineTo(tr[i], tr[i + 1]);
-          ctx.strokeStyle = cols[b.id % cols.length]; ctx.globalAlpha = 0.22; ctx.lineWidth = b.r * 1.1; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
+          ctx.strokeStyle = col(b); ctx.globalAlpha = 0.22; ctx.lineWidth = b.r * 1.1; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
           ctx.globalAlpha = 1;
         }
       }
@@ -557,7 +561,7 @@ export class StudioRenderer {
     for (const b of this.world.balls) {
       if (b.state === 'wait') continue;
       const r = b.r * (1 + 0.05 * (b.z || 0));
-      dot(ctx, b.x, b.y, r, cols[b.id % cols.length], INK, 1.5);
+      dot(ctx, b.x, b.y, r, col(b), INK, 1.5);
       dot(ctx, b.x - r * 0.32, b.y - r * 0.34, r * 0.28, 'rgba(255,255,255,0.75)', null);
     }
     if (opts.mark) for (const b of opts.mark) {
@@ -601,6 +605,26 @@ export class StudioRenderer {
       ctx.save(); ctx.setLineDash([6 * px, 5 * px]);
       ctx.beginPath(); ctx.moveTo(h.cx - h.coilR - 18, h.top - 36); ctx.lineTo(h.cx, h.top + 6); ctx.lineTo(h.cx + h.coilR + 18, h.top - 36);
       ctx.strokeStyle = 'rgba(16,185,129,0.8)'; ctx.lineWidth = 1.5 * px; ctx.stroke(); ctx.restore();
+    }
+    // where each placed ball starts
+    for (const d of this.layout.balls || []) {
+      ctx.save(); ctx.setLineDash([4 * px, 4 * px]);
+      ctx.beginPath(); ctx.arc(d.x, d.y, BALL_R + 3, 0, TAU);
+      ctx.strokeStyle = 'rgba(28,28,30,0.5)'; ctx.lineWidth = 1.5 * px; ctx.stroke(); ctx.restore();
+    }
+    // the track being drawn
+    if (opts.draft) {
+      const { a, b, joinA, joinB } = opts.draft;
+      ctx.save(); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+      ctx.strokeStyle = 'rgba(255,87,34,0.25)'; ctx.lineWidth = 2 * BALL_R; ctx.stroke();
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 2.5 * px; ctx.setLineDash([8 * px, 6 * px]); ctx.stroke();
+      ctx.setLineDash([]);
+      for (const [q, j] of [[a, joinA], [b, joinB]]) {
+        ctx.beginPath(); ctx.arc(q[0], q[1], 6 * px, 0, TAU);
+        ctx.fillStyle = j ? '#10b981' : '#fff'; ctx.fill(); ctx.strokeStyle = j ? '#10b981' : ACCENT; ctx.lineWidth = 2.4 * px; ctx.stroke();
+      }
+      ctx.restore();
     }
     if (opts.snap) {
       ctx.beginPath(); ctx.arc(opts.snap.x, opts.snap.y, 16 * px, 0, TAU);

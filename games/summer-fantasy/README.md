@@ -19,7 +19,7 @@ image or sound files.
   js/main.js       boot, camera, input, modes, menu, autosave, files
   test/stress.mjs  10-minute headless stress test of the original
   test/throw.mjs   throws balls around at random, the way a player would
-  test/scene.mjs   the part system: round trip, every catalog part, joins, files
+  test/scene.mjs   the part system: round trip, every catalog part, joins, files, every slider
   test/follow.mjs  follow one ball along a route (debugging)
   test/sweep.mjs   compare tunings (debugging)
 ```
@@ -42,6 +42,25 @@ Pull them apart and the end flies off or drops instead.
 Parts come from the original's own pieces, moved to where you add them: the
 pendulum is the centre one, the bell the lower bell, the chime the chime, the
 whisk the left whisk, the harp the harp.
+
+Every part is built from a few engine pieces, and each piece has one set of
+controls that every part using it shares (`js/scene.js`, the `*Fields`
+builders):
+
+| Piece  | Parts                         | Controls                                       |
+|--------|-------------------------------|------------------------------------------------|
+| rail   | track, hook, loop, harp       | shape (length, slope, bend, turn), ends, feel  |
+| coil   | spiral, the whisk's tube      | turns, height, width, lean, time, winding      |
+| basket | basket, the whisk's cone      | width, depth, tilt, prongs, soak, centring, throat |
+| lever  | pendulum, bell, chime         | size, swing friction, weight, note             |
+| solid  | bounce pad, wood block        | size or width, tilt, bounce, grip              |
+
+So a whisk is a basket over a spiral. Put a Basket's throat over a Spiral's
+mouth and the compiler joins them. A Ball part is one ball that starts where
+you put it, and comes back there if the machine has no drop or lift to send it
+to. Straight track: the Track tool (T) lays one with a drag, angles lock to 5°
+steps with Shift (and on their own within 1.5°), and the inspector takes exact
+numbers. A loop's inspector says whether it can loop from a standing start.
 
 Changes autosave to `localStorage` on this device. "Save as file" downloads a
 `.rhoadswork.json`; "Open a file" loads one. The page always opens on the

@@ -545,10 +545,14 @@ export class World {
       const dot = r.tx[i] * to.tx[j] + r.ty[i] * to.ty[j];
       // links the editor made go whichever way the two rails line up
       const sgn = end.auto ? ((b.v >= 0 ? 1 : -1) * dot >= 0 ? 1 : -1) : (end.s === 'end' ? -1 : 1);
-      const v2 = Math.abs(b.v) * sgn * Math.max(0.6, Math.abs(dot));
-      this.attach(b, to, s2, v2);
-      this.route('link:' + to.id, b);
-      return;
+      // two tracks folded back on each other: going on would put the ball
+      // straight off the other track's end, so it flies off here instead
+      if (!(end.auto && ((s2 < 1 && sgn < 0) || (s2 > to.L - 1 && sgn > 0)))) {
+        const v2 = Math.abs(b.v) * sgn * Math.max(0.6, Math.abs(dot));
+        this.attach(b, to, s2, v2);
+        this.route('link:' + to.id, b);
+        return;
+      }
     }
     if (end.type === 'helix') {
       this.enterHelix(b, this.helixById[end.to], Math.abs(b.v));
@@ -641,7 +645,13 @@ export class World {
     if (Math.hypot(ax, dy) < f.throat || (b.y > f.base[1] - 6)) {
       this.events.push({ type: 'catch', funnel: f.id, x: b.x, y: b.y, speed: Math.hypot(b.vx, b.vy), quiet: !!f.silent });
       this.route('catch:' + f.id, b);
-      this.enterHelix(b, this.helixById[f.helix], 0);
+      const h = this.helixById[f.helix];
+      if (h) this.enterHelix(b, h, 0);
+      else {
+        // no coil under it: the ball drops straight out of the throat
+        b.funnel = null; b.skipFunnel = f; b.skipT = 0.4;
+        b.x = f.base[0]; b.y = Math.max(b.y, f.base[1] - 4); b.vx = 0; b.vy = Math.max(60, b.vy);
+      }
     }
   }
 
@@ -658,8 +668,9 @@ export class World {
 
   freeContacts(b) {
     // funnels
+    if (b.skipT > 0) { b.skipT -= DT; if (b.skipT <= 0) b.skipFunnel = null; }
     if (!b.funnel) {
-      for (const f of this.funnels) if (this.inFunnel(f, b.x, b.y) && b.vy > -50) {
+      for (const f of this.funnels) if (f !== b.skipFunnel && this.inFunnel(f, b.x, b.y) && b.vy > -50) {
         b.funnel = f; b.funnelT = 0;
         if (!f.silent) this.events.push({ type: 'twang', funnel: f.id, x: b.x, y: b.y, speed: Math.hypot(b.vx, b.vy), prong: (this.rand() * f.prongs) | 0 });
         break;
@@ -954,6 +965,8 @@ export class World {
     const bd = this.bounds;
     for (const b of this.balls) {
       if (b.state === 'held' || b.state === 'wait') { b.still = 0; continue; }
+      // a placed ball still sitting where it was put is waiting, not stuck
+      if (b.rest && Math.abs(b.x - b.rest[0]) < 3 && Math.abs(b.y - b.rest[1]) < 3) { b.still = 0; continue; }
       if (b.x < bd[0] || b.x > bd[2] || b.y > bd[3] || b.y < bd[1] - 200) {
         this.stats.lost++; this.respawn(b); continue;
       }
@@ -981,6 +994,7 @@ export class World {
 
   // start-up: balls riding the lift, the rest waiting in the return queue
   populate(n) {
+    for (const d of this.layout.balls || []) this.addPlaced(d);
     const L = this.lift;
     if (!L || this.spawns.length) { for (let k = 0; k < n; k++) this.respawn(this.addBall(0, 0)); return; }
     const x = L.top[0] - L.R - 3 - BALL_R;
@@ -1004,6 +1018,7 @@ export class World {
   respawn(b) {
     b.still = 0; b.funnel = null; b.helix = null; b.ignore = null;
     const q = this.railById[this.layout.respawnRail];
+    if (b.home && !this.spawns.length && !q) { this.placeHome(b); return; }
     if (this.spawns.length || !q) { this.park(b); return; }
     // find a free spot on the return rail, from the far end backwards
     const taken = this.balls.filter(o => o !== b && o.state === 'rail' && o.rail === q).map(o => o.s).sort((a, c) => a - c);
@@ -1012,6 +1027,32 @@ export class World {
     this.attach(b, q, Math.min(s, q.L), 60);
   }
 }
+
+// ---------------------------------------------------------------- balls placed by hand
+
+// a ball that belongs to the machine: it starts at its home, and goes back
+// there if it falls out and the machine has no drop or lift to send it to
+World.prototype.addPlaced = function (d) {
+  const b = this.addBall(d.x, d.y);
+  b.part = d.id; b.home = d; b.tint = d.tint;
+  this.placeHome(b);
+  return b;
+};
+World.prototype.placeHome = function (b) {
+  const h = b.home;
+  b.state = 'free'; b.rail = null; b.helix = null; b.funnel = null; b.hold = null;
+  b.x = h.x; b.y = h.y; b.vx = 0; b.vy = 0; b.w = 0; b.z = 0; b.still = 0; b.ignore = null;
+  // set down on a track, it sits on the track
+  let best = null, bd = BALL_R + 4;
+  for (const r of this.rails) {
+    const s = r.nearest(h.x, h.y);
+    r.pos(s, this._tmp);
+    const d = Math.hypot(this._tmp[0] - h.x, this._tmp[1] - h.y);
+    if (d < bd) { bd = d; best = { r, s }; }
+  }
+  if (best) this.attach(b, best.r, best.s, 0);
+  b.rest = [b.x, b.y];
+};
 
 // ---------------------------------------------------------------- ball drops
 
