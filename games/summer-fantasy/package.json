@@ -1,0 +1,8 @@
+{
+  "name": "summer-fantasy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stress": "node test/stress.mjs --minutes 10"
+  }
+}
