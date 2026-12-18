@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Summer Fantasy &mdash; Daddy Waggles</title>
+<meta name="description" content="A playable kinetic ball machine, after George Rhoads' Summer Fantasy. Bells, a chime, a harp and a lift, all running in your browser.">
+<meta name="theme-color" content="#0d0d0f">
+<style>
+  :root{--bg:#0d0d0f;--ink:#f4f1ea;--dim:#8b8780;--rule:#26262b;--accent:#ff5c2b;
+    --sans:"Helvetica Neue",Helvetica,Arial,sans-serif}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#f6f6f8;overscroll-behavior:none}
+  body{font-family:var(--sans);color:var(--ink);-webkit-tap-highlight-color:transparent;
+    -webkit-user-select:none;user-select:none}
+  canvas{position:fixed;inset:0;display:block;touch-action:none;cursor:grab}
+  canvas:active{cursor:grabbing}
+  a{color:inherit;text-decoration:none}
+
+  .pill{background:rgba(13,13,15,.82);border:1px solid var(--rule);
+    -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+
+  #top{position:fixed;top:max(.6rem,env(safe-area-inset-top));left:max(.6rem,env(safe-area-inset-left));
+    display:flex;align-items:center;gap:.9rem;padding:.45rem .9rem .45rem .7rem;border-radius:999px}
+  #top .back{font-size:.74rem;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+  #top .back:hover{color:var(--accent)}
+  #top h1{font-size:.8rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
+
+  #bar{position:fixed;left:50%;transform:translateX(-50%);
+    bottom:max(.6rem,env(safe-area-inset-bottom));
+    display:flex;align-items:center;gap:.2rem;padding:.3rem;border-radius:999px;
+    max-width:calc(100vw - 1rem);flex-wrap:wrap;justify-content:center}
+  #bar button{appearance:none;border:0;background:none;color:var(--ink);font:inherit;
+    font-size:.78rem;letter-spacing:.06em;min-width:2.6rem;height:2.6rem;padding:0 .7rem;
+    border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:.35rem}
+  #bar button:hover{background:rgba(255,255,255,.08)}
+  #bar button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  #bar button svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  #bar .sep{width:1px;height:1.4rem;background:var(--rule);margin:0 .15rem}
+  #bar .balls{display:inline-flex;align-items:center}
+  #bar .balls button{min-width:2.2rem;padding:0;font-size:1.05rem}
+  #count{min-width:1.6rem;text-align:center;font-size:.78rem;font-variant-numeric:tabular-nums}
+  #count::after{content:" balls";color:var(--dim);font-size:.7rem}
+  #play .i-play{display:none}
+  #play.paused .i-play{display:block}
+  #play.paused .i-pause{display:none}
+  #sound .i-off{display:none}
+  #sound.off .i-off{display:block}
+  #sound.off .i-on{display:none}
+  #sound.off{color:var(--dim)}
+
+  #credit{position:fixed;right:max(.7rem,env(safe-area-inset-right));top:max(.95rem,env(safe-area-inset-top));
+    font-size:.68rem;color:#6d6a66;max-width:22rem;text-align:right;line-height:1.35}
+  #credit i{font-style:italic}
+
+  #hint{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(max(.6rem,env(safe-area-inset-bottom)) + 3.9rem);
+    padding:.55rem 1rem;border-radius:999px;font-size:.78rem;color:var(--ink);white-space:nowrap;
+    transition:opacity .6s ease}
+  #hint.gone{opacity:0;pointer-events:none}
+  #fps{position:fixed;left:.6rem;bottom:.6rem;font:12px monospace;color:#333;background:rgba(255,255,255,.7);padding:2px 6px}
+
+  @media (max-width:700px){
+    #credit{top:calc(max(.6rem,env(safe-area-inset-top)) + 2.9rem);right:auto;left:max(.8rem,env(safe-area-inset-left));
+      text-align:left;max-width:17rem;font-size:.64rem}
+    #hint{white-space:normal;width:max-content;max-width:calc(100vw - 2rem);text-align:center;border-radius:1rem}
+    #bar{flex-wrap:nowrap;gap:0;border-radius:1.1rem;width:calc(100vw - 1rem);justify-content:space-between;padding:.2rem}
+    #bar button{min-width:2.3rem;padding:0 .3rem;font-size:.74rem}
+    #bar .balls button{min-width:2rem}
+    #bar .sep{display:none}
+    #count::after{content:""}
+  }
+  #hint .turn{display:none}
+  @media (orientation:portrait) and (max-width:700px){
+    #hint .turn{display:inline}
+  }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Summer Fantasy, a running ball machine sculpture. Tap a ball to follow it, drag one to throw it, tap a bell to ring it."></canvas>
+
+<header id="top" class="pill">
+  <a class="back" href="/games/">&larr; Games</a>
+  <h1>Summer Fantasy</h1>
+</header>
+
+<p id="credit">After George Rhoads&rsquo; <i>Summer Fantasy</i> (Creative Machines). A fan tribute, not affiliated.</p>
+
+<div id="hint" class="pill">Tap a ball to follow it &middot; drag one to throw it &middot; tap a bell to ring it<span class="turn"> &middot; turn your phone sideways for a bigger view</span></div>
+
+<div id="bar" class="pill" role="toolbar" aria-label="Controls">
+  <button id="play" aria-label="Pause" title="Pause (space)">
+    <svg class="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>
+    <svg class="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor"/></svg>
+  </button>
+  <button id="speed" title="Speed">1&times;</button>
+  <span class="sep"></span>
+  <span class="balls">
+    <button id="less" aria-label="Fewer balls" title="Fewer balls">&minus;</button>
+    <span id="count">24</span>
+    <button id="more" aria-label="More balls" title="More balls">+</button>
+  </span>
+  <span class="sep"></span>
+  <button id="palette" title="Colours">Winter</button>
+  <button id="sound" aria-label="Sound on" title="Sound (m)">
+    <svg class="i-on" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>
+    <svg class="i-off" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>
+  </button>
+  <button id="view" aria-label="Reset view" title="Reset view (0)">
+    <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+  </button>
+  <button id="full" aria-label="Fullscreen" title="Fullscreen">
+    <svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/><path d="M4 4l6 6M20 4l-6 6M4 20l6-6M20 20l-6-6"/></svg>
+  </button>
+</div>
+
+<div id="fps" hidden></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -5,6 +5,8 @@ deliberate). GitHub Pages serves these files exactly as they are.
 
 ```
   index.html        home, three doors
+  games/index.html  the games list: Summer Fantasy and AlphaBoss
+  games/summer-fantasy/   the ball machine (see its README)
   concepts.html     comic viewer   <- data/comics.json  + images/comics/
   art.html          art gallery    <- data/art.json     + images/art/
   css/site.css      all styling
@@ -25,6 +27,13 @@ deliberate). GitHub Pages serves these files exactly as they are.
 4. Commit and push. Pages redeploys in about a minute.
 
 ## Games
+
+`/games/` lists every game. Add a `.door` there for a new one.
+
+`/games/summer-fantasy/` is a playable ball machine after George Rhoads'
+*Summer Fantasy*: vanilla ES modules, Canvas 2D, Web Audio, no build step and
+no sound files. Its physics has a headless stress test:
+`node games/summer-fantasy/test/stress.mjs --minutes 10` must print PASS.
 
 `/AlphaBoss/` is a separate repository (`Waggles-Main/AlphaBoss`) and GitHub
 Pages serves it at that path automatically once this repo owns the domain.

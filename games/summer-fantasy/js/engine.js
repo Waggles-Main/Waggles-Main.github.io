@@ -380,14 +380,14 @@ export class World {
 
   // leaving a rail. ignoreOwn: true when it flew off an open end, so the same
   // rail (a loop's own tail, a drop-through fork) does not catch it again.
-  detach(b, x, y, vx, vy, ignoreOwn = true) {
+  detach(b, x, y, vx, vy, ignoreOwn = true, ignoreT = 0.3) {
     const r = b.rail;
     b.state = 'free'; b.x = x; b.y = y; b.vx = vx; b.vy = vy;
     if (r) {
       const [i] = r.idx(b.s);
       const tx = -r.ny[i], ty = r.nx[i];
       b.w = (vx * tx + vy * ty) / BALL_R;
-      if (ignoreOwn) { b.ignore = r; b.ignoreT = 0.3; }
+      if (ignoreOwn) { b.ignore = r; b.ignoreT = ignoreT; }
     }
     b.rail = null;
   }
@@ -434,10 +434,16 @@ export class World {
     const q = this.railById[L.pickup];
     let lead = null;
     for (const b of this.balls) if (b.state === 'rail' && b.rail === q && b.s > q.L - 4 && (!lead || b.s > lead.s)) lead = b;
-    if (!lead) return;
+    // only a ball that has come to rest against the end; one still rolling in
+    // would meet the pin at a bad angle and drop off it
+    if (!lead || Math.abs(lead.v) > 25) return;
     for (const p of L.pins) {
-      if (p.ay < lead.y || p.ay - lead.y > 40 || p.vy > -1) continue;
+      if (p.ay - lead.y > 40 || p.vy > -1) continue;
       const ex = p.bx - p.ax, ey = p.by - p.ay;
+      // the pin slants up toward its tip: it must be under the ball where the
+      // ball is, not level with its centre, or the contact pushes the ball down
+      const f = Math.min(1, Math.max(0, (lead.x - p.ax) / (ex || 1)));
+      if (p.ay + ey * f - lead.y < 6) continue;
       let t = ((lead.x - p.ax) * ex + (lead.y - p.ay) * ey) / (ex * ex + ey * ey);
       t = t < 0 ? 0 : t > 1 ? 1 : t;
       const d = Math.hypot(lead.x - (p.ax + ex * t), lead.y - (p.ay + ey * t));
@@ -466,7 +472,8 @@ export class World {
     const fn = v * v * kn - G * ny; // normal force per unit mass, must stay >= 0
     if (!r.lock && fn < (r.inner ? -40 : -0.18 * G)) {
       r.pos(b.s, this._tmp);
-      this.detach(b, this._tmp[0], this._tmp[1], v * tx, v * ty, false);
+      // leaving a loop or hook: not caught by it again in the same instant
+      this.detach(b, this._tmp[0], this._tmp[1], v * tx, v * ty, r.inner, 0.04);
       this.route('fall:' + r.id, b);
       return;
     }
@@ -702,11 +709,14 @@ export class World {
       if (vn >= 0) continue; // one-way: a ball leaving (or rising through) a rail is never caught by it
       const s = i * r.h + along;
       if (s <= 0.5 || s >= r.L - 0.5) continue;
-      if (-vn < (r.def.capture ?? CAPTURE)) {
-        // the impact's friction takes speed off the roll (it matters when a ball slams into a hook)
-        let vt = b.vx * r.tx[i] + b.vy * r.ty[i];
-        const loss = (r.def.mu ?? 0.3) * -vn;
-        vt = Math.sign(vt) * Math.max(0, Math.abs(vt) - loss);
+      // the impact's friction takes speed off the roll (it matters when a ball slams into a hook)
+      let vt = b.vx * r.tx[i] + b.vy * r.ty[i];
+      vt = Math.sign(vt) * Math.max(0, Math.abs(vt) - (r.def.mu ?? 0.3) * -vn);
+      // a rail that could not hold the ball at this speed (the underside of a loop,
+      // a hook met from outside) is just a wire it bounces off
+      const fn = vt * vt * r.kn[i] - G * ny;
+      const holds = r.lock || fn >= (r.inner ? -40 : -0.18 * G);
+      if (holds && -vn < (r.def.capture ?? CAPTURE)) {
         if (-vn > 40) this.events.push({ type: 'land', x: b.x, y: b.y, speed: -vn, mat: r.material, rail: r.id });
         this.attach(b, r, s, vt);
         b.lastHarp = -1;

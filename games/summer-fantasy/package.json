@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "stress": "node test/stress.mjs --minutes 10"
+    "stress": "node test/stress.mjs --minutes 10",
+    "throw": "node test/throw.mjs 5"
   }
 }
