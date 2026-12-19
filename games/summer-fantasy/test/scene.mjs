@@ -13,8 +13,8 @@ import {
   compile, fromLayout, PRESETS, CATALOG, CORE_COMPONENTS,
   newPart, newKit, movePart, flipPart, duplicatePart, canFlip, TYPES, deserialize,
   leverCheck, isReal, rotorAt, strikeHead, migrate, remount,
-  mountSockets, packComponent, instantiateComponent, flipTrackSide, isTrackSideFlipped,
-  tabOf, eventPart, fxDefault,
+  mountSockets, packComponent, instantiateComponent, parseComponent, flipTrackSide, isTrackSideFlipped,
+  rotatePart, canRotate, partCenter, tabOf, eventPart, fxDefault,
 } from '../js/scene.js';
 import { Sound } from '../js/audio.js';
 import { beatLines, soundRef } from '../js/beat.js';
@@ -947,6 +947,96 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   const [, sign, wheel] = ds, h = TYPES.deco_plaque.handles(sign)[0], hw = TYPES.deco_wheel.handles(wheel)[0];
   TYPES.deco_plaque.drag(sign, h.key, sign.x + 100, sign.y + 30); TYPES.deco_wheel.drag(wheel, hw.key, wheel.x + 80, wheel.y);
   ok(sign.w === 200 && sign.h === 60 && wheel.r === 80, 'dragging the handles resizes the sign (200 × 60) and the wheel (radius 80)');
+}
+
+// ---- 35. M2 copy/paste: lever + mounted bell pasted twice; paired portals get a fresh channel while lone portal keeps its channel
+{
+  const t = PRESETS.blank();
+  const lev = newPart(t, 'lever', 400, 300);
+  const bel = newPart(t, 'bell', 490, 340);
+  bel.on = lev.id;
+  const clip = packComponent([lev, bel], 'Clipboard');
+  const p1 = instantiateComponent(t, clip, 600, 300);
+  const p2 = instantiateComponent(t, clip, 800, 300);
+  const l1 = p1.find(q => q.type === 'lever'), b1 = p1.find(q => q.type === 'bell');
+  const l2 = p2.find(q => q.type === 'lever'), b2 = p2.find(q => q.type === 'bell');
+  ok(l1 && b1 && l2 && b2 && l1.id !== lev.id && l2.id !== l1.id && b1.id !== bel.id && b2.id !== b1.id,
+    'copy/paste twice creates two independent levers and bells with fresh ids');
+  ok(b1.on === l1.id && b2.on === l2.id && bel.on === lev.id,
+    'each pasted bell stays mounted on its own pasted lever');
+  let compiled = false;
+  try { const C = compile(t); compiled = C.rotors.length === 3 && C.rotors.every(r => r.vis.mounted && r.vis.mounted.length === 1); } catch {}
+  ok(compiled, 'all three lever+bell assemblies compile cleanly');
+
+  // Portal pairing: copying both ends of channel 1 pastes on channel 2; copying a lone portal keeps channel 1
+  const tp = PRESETS.blank();
+  const [pa, pb] = newKit(tp, 'portal', 400, 300);
+  const pairClip = packComponent([pa, pb], 'Pair');
+  const pastedPair = instantiateComponent(tp, pairClip, 700, 300);
+  ok(pastedPair.length === 2 && pastedPair[0].channel === 2 && pastedPair[1].channel === 2,
+    `pasting a portal pair assigns the next free channel (got ${pastedPair.map(p => p.channel).join(',')})`);
+  const loneClip = packComponent([pa], 'Lone');
+  const pastedLone = instantiateComponent(tp, loneClip, 900, 300);
+  ok(pastedLone.length === 1 && pastedLone[0].channel === 1,
+    `pasting a lone portal keeps its original channel (got ${pastedLone[0].channel})`);
+}
+
+// ---- 36. M2 rotate: 4x90° returns original coordinates to <= 0.1 px; rotatable vs non-rotatable table
+{
+  const t = PRESETS.blank();
+  const tr = newPart(t, 'track', 400, 300);
+  const lv = newPart(t, 'lever', 600, 300);
+  const pt = newKit(t, 'portal', 800, 300)[0];
+  pt.angle = 35;
+
+  const tr0 = JSON.parse(JSON.stringify(tr));
+  const lv0 = JSON.parse(JSON.stringify(lv));
+  const pt0 = JSON.parse(JSON.stringify(pt));
+  for (let i = 0; i < 4; i++) {
+    rotatePart(tr, 90);
+    rotatePart(lv, 90);
+    rotatePart(pt, 90);
+  }
+  const trErr = Math.max(...tr.pts.map((q, i) => Math.hypot(q[0] - tr0.pts[i][0], q[1] - tr0.pts[i][1])));
+  const lvErr = Math.max(Math.hypot(lv.x - lv0.x, lv.y - lv0.y), ...lv.arms.map((a, i) => Math.abs(a.angle - lv0.arms[i].angle)));
+  const ptErr = Math.max(Math.hypot(pt.x - pt0.x, pt.y - pt0.y), Math.abs(pt.angle - pt0.angle));
+  ok(trErr <= 0.1, `track 4x90° rotation returns original points (max err ${trErr.toFixed(3)} px)`);
+  ok(lvErr <= 0.1, `lever 4x90° rotation returns original pivot and arm angles (max err ${lvErr.toFixed(3)})`);
+  ok(ptErr <= 0.1, `portal 4x90° rotation returns original position and angle (max err ${ptErr.toFixed(3)})`);
+
+  const shouldRotate = ['track', 'curve', 'string', 'band', 'pad', 'harp', 'portal', 'lever', 'flipper', 'deco_plate', 'deco_plaque'];
+  const shouldNotRotate = ['loop', 'pendulum', 'seesaw', 'spinner', 'dumper', 'tbranch', 'spiral', 'whisk', 'basket', 'lift', 'drop', 'ball', 'bell', 'chime', 'deco_wheel'];
+  const rotOk = shouldRotate.every(k => canRotate(newPart(PRESETS.blank(), k, 400, 300)));
+  const fixedOk = shouldNotRotate.every(k => !canRotate(newPart(PRESETS.blank(), k, 400, 300)));
+  ok(rotOk && fixedOk, 'canRotate matches exact rotatable vs non-rotatable specification');
+
+  // Every rotatable part compiles after rotating by 30°
+  let rotCompiles = true;
+  const rt = PRESETS.blank();
+  for (const k of shouldRotate) {
+    const p = newPart(rt, k, 500, 400);
+    rotatePart(p, 30);
+  }
+  try { compile(rt); } catch { rotCompiles = false; }
+  ok(rotCompiles, 'every rotatable part compiles after rotating 30°');
+}
+
+// ---- 37. M2 component export/import validation
+{
+  const t = PRESETS.blank();
+  const comp = packComponent([newPart(t, 'track', 300, 300), newPart(t, 'bell', 420, 360)], 'Ramp Bell', 'Simple ramp into a bell');
+  const parsed = parseComponent(JSON.stringify({ name: comp.name, blurb: comp.blurb, parts: comp.parts }));
+  ok(parsed.name === 'Ramp Bell' && parsed.parts.length === 2, 'exported component parses back cleanly');
+  const t2 = PRESETS.blank();
+  const placed2 = instantiateComponent(t2, parsed, 500, 400);
+  let compiles2 = false;
+  try { compile(t2); compiles2 = placed2.length === 2; } catch {}
+  ok(compiles2, 'imported component instantiates and compiles in a fresh machine');
+  let rejected = 0;
+  for (const bad of ['{}', '{"parts":[]}', '{"parts":[{"type":"nonexistent_part"}]}', 'not json']) {
+    try { parseComponent(bad); } catch { rejected++; }
+  }
+  ok(rejected === 4, 'invalid or unknown-type component files are rejected');
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nPASS');

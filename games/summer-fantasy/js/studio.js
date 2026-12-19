@@ -643,7 +643,17 @@ export class StudioRenderer {
   drawSolids(ctx) {
     const P = this.P, d = this.layout.deco;
     const plateCols = { teal: 'rgba(14,138,156,0.22)', orange: 'rgba(255,106,26,0.22)', lever: 'rgba(245,184,0,0.25)', slate: P.plate };
-    for (const b of d.plates) { const c = this.tint(b.id, null); roundRect(ctx, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, 4); ctx.fillStyle = c ? rgba(c, 0.3) : plateCols[b.color] || P.plate; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke(); }
+    for (const b of d.plates) {
+      const c = this.tint(b.id, null);
+      ctx.save();
+      if (b.angle) {
+        const mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2;
+        ctx.translate(mx, my); ctx.rotate(b.angle * Math.PI / 180); ctx.translate(-mx, -my);
+      }
+      roundRect(ctx, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, 4);
+      ctx.fillStyle = c ? rgba(c, 0.3) : plateCols[b.color] || P.plate; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
+      ctx.restore();
+    }
     for (const w of d.woods) {
       const k = ((this.shake['wood:' + w.id] || 0) + (this.shake.wood || 0)) * 1.5;
       ctx.save(); ctx.translate(Math.sin(performance.now() / 18) * k, 0);
@@ -677,6 +687,8 @@ export class StudioRenderer {
       if (g.kind === 'plaque') {
         const w = g.w || 150, h = g.h || 46;
         const fill = this.tint(g.id, '#e7cfa0');
+        ctx.save();
+        if (g.angle) { ctx.translate(g.x, g.y); ctx.rotate(g.angle * Math.PI / 180); ctx.translate(-g.x, -g.y); }
         roundRect(ctx, g.x - w / 2, g.y - h / 2, w, h, 6);
         ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
         roundRect(ctx, g.x - w / 2 + 4, g.y - h / 2 + 4, w - 8, h - 8, 4);
@@ -685,6 +697,7 @@ export class StudioRenderer {
           dot(ctx, g.x + rx, g.y + ry, 2, '#b89444', INK, 0.8);
         }
         label(ctx, g.text || 'Kinetic', g.x, g.y + 0.5, Math.min(18, Math.max(11, h * 0.36)), dark(fill) ? '#ffffff' : '#2e2412');
+        ctx.restore();
       } else if (g.kind === 'wheel') {
         const r = g.r || 52, n = g.spokes || 12, ang = t * (g.speed ?? 1.4);
         const col = this.tint(g.id, g.color === 'orange' ? P.orange : g.color === 'lever' ? P.lever : g.color === 'slate' ? '#6b7280' : P.teal);
@@ -1328,12 +1341,44 @@ export class StudioRenderer {
       ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5 * px; ctx.strokeRect(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1), Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0));
       ctx.restore();
     }
+    // alignment guides while dragging with the grid off
+    if (opts.guides && opts.guides.length) {
+      const vx0 = view.cx - view.W / 2 / view.s, vx1 = view.cx + view.W / 2 / view.s;
+      const vy0 = view.cy - view.H / 2 / view.s, vy1 = view.cy + view.H / 2 / view.s;
+      ctx.save();
+      ctx.setLineDash([5 * px, 4 * px]);
+      ctx.strokeStyle = '#0ea5e9';
+      ctx.lineWidth = 1.4 * px;
+      for (const g of opts.guides) {
+        ctx.beginPath();
+        if (g.axis === 'x') { ctx.moveTo(g.v, vy0); ctx.lineTo(g.v, vy1); }
+        else { ctx.moveTo(vx0, g.v); ctx.lineTo(vx1, g.v); }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     if (opts.snap) {
       ctx.beginPath(); ctx.arc(opts.snap.x, opts.snap.y, 16 * px, 0, TAU);
       ctx.strokeStyle = '#10b981'; ctx.lineWidth = 3 * px; ctx.stroke();
       ctx.beginPath(); ctx.arc(opts.snap.x, opts.snap.y, 5 * px, 0, TAU); ctx.fillStyle = '#10b981'; ctx.fill();
     }
     for (const h of opts.handles || []) {
+      if (h.rotate) {
+        ctx.save();
+        if (h.baseX != null) {
+          ctx.beginPath(); ctx.moveTo(h.baseX, h.baseY); ctx.lineTo(h.x, h.y);
+          ctx.setLineDash([3 * px, 3 * px]); ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5 * px; ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        const r = 9 * px;
+        ctx.beginPath(); ctx.arc(h.x, h.y, 17 * px, 0, TAU); ctx.fillStyle = 'rgba(255,87,34,0.12)'; ctx.fill();
+        ctx.beginPath(); ctx.arc(h.x, h.y, r, 0, TAU); ctx.fillStyle = '#ffffff'; ctx.fill();
+        ctx.strokeStyle = ACCENT; ctx.lineWidth = 2.4 * px; ctx.stroke();
+        ctx.beginPath(); ctx.arc(h.x, h.y, 4.2 * px, -Math.PI * 0.75, Math.PI * 0.55);
+        ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.7 * px; ctx.stroke();
+        ctx.restore();
+        continue;
+      }
       const r = (h.small ? 6 : 9) * px;
       ctx.beginPath(); ctx.arc(h.x, h.y, (h.small ? 12 : 18) * px, 0, TAU); ctx.fillStyle = 'rgba(255,87,34,0.12)'; ctx.fill();
       ctx.beginPath(); ctx.arc(h.x, h.y, r, 0, TAU);

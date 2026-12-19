@@ -615,7 +615,9 @@ const torqueAt = (d, balls = []) => d.masses.reduce((t, m) => t + m.m * (m.x - d
 // coil drives it up when it is fired: by the player's key, by a ball landing
 // on it, or on a timer. Let go, it falls back on its spring and its weight.
 export function flipperDef(p) {
-  const s = p.side === 'right' ? -1 : 1, L = p.L, tip = pt(p.x + s * L, p.y);
+  const s = p.side === 'right' ? -1 : 1, L = p.L;
+  const a0 = (p.angle || 0) * D;
+  const tip = rotPt(pt(p.x + s * L, p.y), [p.x, p.y], a0).map(r1);
   const rest = p.rest * D, up = p.up * D, m = L / 90;
   const I = (m * L * L) / 3, Ieff = I + (0.6 * L) ** 2;   // the paddle and a ball on it
   const d = bodyDef(p, {
@@ -782,6 +784,20 @@ function padRect(p) {
 }
 const endOpts = [['auto', 'Auto'], ['open', 'Fly off'], ['drop', 'Drop'], ['stop', 'Stop']];
 
+function normDeg(a) {
+  let d = ((a % 360) + 540) % 360 - 180;
+  if (d === -180) d = 180;
+  return Math.round(d * 10) / 10;
+}
+function rotAbout(q, cx, cy, deg) {
+  const rad = deg * D;
+  let c = Math.cos(rad), s = Math.sin(rad);
+  if (Math.abs(c) < 1e-12) c = 0;
+  if (Math.abs(s) < 1e-12) s = 0;
+  const dx = q[0] - cx, dy = q[1] - cy;
+  return [r1(cx + dx * c - dy * s), r1(cy + dx * s + dy * c)];
+}
+
 // ---------------------------------------------------------------- part types
 //
 // create(x, y)        a new part centred near (x, y)
@@ -833,6 +849,17 @@ export const TYPES = {
       if (h) h.rods = h.rods.map(x => 2 * c - x).reverse();
       if (p.harpDeco) { const d = p.harpDeco; [d.x0, d.x1] = [2 * c - d.x1, 2 * c - d.x0]; [d.topL, d.topR] = [d.topR, d.topL]; }
       for (const e of [p.start, p.end]) if (e && e.at) e.at = flipX(e.at, c);
+    },
+    rotate(p, deg, cx, cy) {
+      const oldMid = [(p.pts[0][0] + last(p.pts)[0]) / 2, (p.pts[0][1] + last(p.pts)[1]) / 2];
+      p.pts = p.pts.map(q => rotAbout(q, cx, cy, deg));
+      if (p.posts) p.posts = p.posts.map(q => rotAbout(q, cx, cy, deg));
+      const newMid = [(p.pts[0][0] + last(p.pts)[0]) / 2, (p.pts[0][1] + last(p.pts)[1]) / 2];
+      const dx = r1(newMid[0] - oldMid[0]), dy = r1(newMid[1] - oldMid[1]);
+      const h = p.opt && p.opt.harp;
+      if (h) { h.rods = h.rods.map(x => r1(x + dx)); h.top = r1(h.top + dy); h.bottom = r1(h.bottom + dy); }
+      if (p.harpDeco) { const d = p.harpDeco; d.topL = r1(d.topL + dy); d.topR = r1(d.topR + dy); d.bottom = r1(d.bottom + dy); d.x0 = r1(d.x0 + dx); d.x1 = r1(d.x1 + dx); }
+      for (const e of [p.start, p.end]) if (e && e.at) e.at = rotAbout(e.at, cx, cy, deg);
     },
     compile(p, out) {
       const sm = !(p.opt && p.opt.smooth === false);
@@ -925,6 +952,13 @@ export const TYPES = {
     create: (x, y) => ({ color: 'white', c: [x, y], R: 26, a0: -90, a1: -270, start: { type: 'auto' }, end: { type: 'auto' } }),
     move(p, dx, dy) { p.c = add(p.c, dx, dy); },
     flip(p) { p.a0 = 180 - p.a0; p.a1 = 180 - p.a1; },
+    anchor: p => [p.c[0], p.c[1]],
+    rotate(p, deg, cx, cy) {
+      p.c = rotAbout(p.c, cx, cy, deg);
+      const span = p.a1 - p.a0;
+      p.a0 = normDeg(p.a0 + deg);
+      p.a1 = Math.round((p.a0 + span) * 10) / 10;
+    },
     compile(p, out) {
       out.rail(p, { color: p.color, look: 'hook', path: curvePath(p), smooth: false, side: p.a1 > p.a0 ? 'R' : 'L',
         inner: true, capture: 5000, crr: 0.12, start: p.start, end: p.end, ...p.opt },
@@ -1152,6 +1186,11 @@ export const TYPES = {
       const mn = p.min ?? -16, mx = p.max ?? 28;
       p.min = -mx; p.max = -mn;
     },
+    rotate(p, deg, cx, cy) {
+      if (!p.arms) return;
+      [p.x, p.y] = rotAbout([p.x, p.y], cx, cy, deg);
+      for (const a of p.arms) a.angle = normDeg((a.angle || 0) + deg);
+    },
     compile(p, out) {
       const d = rotorAt(p); d.id = p.id;
       out.rotor(p, d);
@@ -1269,6 +1308,12 @@ export const TYPES = {
       }
       p.tilt = -(p.tilt || 0);
     },
+    rotate(p, deg, cx, cy) {
+      if (p.pts) { p.pts = p.pts.map(q => rotAbout(q, cx, cy, deg)); return; }
+      if (p.cx != null) [p.cx, p.top] = rotAbout([p.cx, p.top], cx, cy, deg);
+      else [p.x, p.y] = rotAbout([p.x, p.y], cx, cy, deg);
+      p.tilt = normDeg((p.tilt || 0) + deg);
+    },
     anchor: p => (p.pts ? (() => { const q = woodPts(p); return [q.reduce((a, v) => a + v[0], 0) / q.length, q.reduce((a, v) => a + v[1], 0) / q.length]; })() : [p.x ?? p.cx, p.y ?? p.top]),
     gap(p, x, y) {
       if (p.pts) { const [p0, p1, p2, p3] = woodPts(p); return Math.min(segGap(x, y, p0, p1), segGap(x, y, p1, p2), segGap(x, y, p2, p3), segGap(x, y, p3, p0)) - 1; }
@@ -1358,7 +1403,7 @@ export const TYPES = {
       ),
       ...G('Shape',
         range('Width', p => Math.round(p.w), (p, v) => { p.w = v; if (p.dw != null) p.dw = v + 2; }, 30, 240, 2, ' px', { when: p => !p.pts }),
-        range('Tilt', p => p.tilt || 0, (p, v) => { p.tilt = v || 0; }, -60, 60, 1, '°'),
+        range('Tilt', p => p.tilt || 0, (p, v) => { p.tilt = v || 0; }, -180, 180, 1, '°'),
         range('Size', p => p.size || 1, (p, v) => { p.size = v === 1 ? undefined : v; }, 0.5, 3, 0.05, '×', { when: p => !!p.pts }),
         range('Depth', p => p.depth ?? (p.style === 'drum' ? 44 : 28), (p, v) => { p.depth = v; }, 16, 140, 2, ' px', { when: p => !p.pts && (p.style === 'drum' || p.style === 'wood') }),
       ),
@@ -1385,6 +1430,11 @@ export const TYPES = {
     create: (x, y) => ({ x, y, L: 90, side: 'left', rest: 28, up: 30, strength: 1, hold: 0.2, mode: 'keys', key: 'left', every: 2, color: 'orange' }),
     move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
     flip(p) { p.side = p.side === 'right' ? 'left' : 'right'; if (p.mode === 'keys') p.key = p.side; },
+    anchor: p => [p.x, p.y],
+    rotate(p, deg, cx, cy) {
+      [p.x, p.y] = rotAbout([p.x, p.y], cx, cy, deg);
+      p.angle = normDeg((p.angle || 0) + deg) || undefined;
+    },
     compile(p, out) { out.rotor(p, flipperDef(p)); },
     ends: () => [],
     fields: [
@@ -1412,6 +1462,7 @@ export const TYPES = {
     create: (x, y) => ({ pts: [[x - 60, y - 40], [x + 60, y + 40]], kick: 260, tension: 0.6, e: 0.8 }),
     move(p, dx, dy) { p.pts = p.pts.map(q => add(q, dx, dy)); },
     flip(p) { const c = (p.pts[0][0] + p.pts[1][0]) / 2; p.pts = [flipX(p.pts[1], c), flipX(p.pts[0], c)]; },
+    rotate(p, deg, cx, cy) { p.pts = p.pts.map(q => rotAbout(q, cx, cy, deg)); },
     anchor: p => [(p.pts[0][0] + p.pts[1][0]) / 2, (p.pts[0][1] + p.pts[1][1]) / 2],
     gap: (p, x, y) => segGap(x, y, p.pts[0], p.pts[1]) - 3,
     compile(p, out) {
@@ -1441,6 +1492,7 @@ export const TYPES = {
     create: (x, y) => ({ pts: [[x - 110, y], [x + 110, y]], note: 52, tension: 0.6, e: 0.85, color: 'steel', pass: false }),
     move(p, dx, dy) { p.pts = p.pts.map(q => add(q, dx, dy)); },
     flip(p) { const c = (p.pts[0][0] + p.pts[1][0]) / 2; p.pts = [flipX(p.pts[1], c), flipX(p.pts[0], c)]; },
+    rotate(p, deg, cx, cy) { p.pts = p.pts.map(q => rotAbout(q, cx, cy, deg)); },
     anchor: p => [(p.pts[0][0] + p.pts[1][0]) / 2, (p.pts[0][1] + p.pts[1][1]) / 2],
     gap: (p, x, y) => segGap(x, y, p.pts[0], p.pts[1]) - 1.5,
     compile(p, out) {
@@ -1487,6 +1539,10 @@ export const TYPES = {
     },
     move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
     flip(p) { p.angle = Math.round(180 - (p.angle || 0)); },
+    rotate(p, deg, cx, cy) {
+      [p.x, p.y] = rotAbout([p.x, p.y], cx, cy, deg);
+      p.angle = normDeg((p.angle || 0) + deg);
+    },
     anchor: p => [p.x, p.y],
     handles: p => {
       const a = (p.angle || 0) * D, d = (p.r || 24) + 18;
@@ -1679,16 +1735,34 @@ export const TYPES = {
     blurb: 'A decorative panel or shelf behind parts. Can optionally act as a solid ledge.',
     create: (x, y) => ({ x, y, w: 140, h: 64, color: 'slate', solid: false }),
     move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
-    handles: p => [{ key: 'br', x: r1(p.x + p.w / 2), y: r1(p.y + p.h / 2) }],
-    drag(p, key, x, y) { p.w = Math.round(clamp(Math.abs(x - p.x) * 2, 30, 600)); p.h = Math.round(clamp(Math.abs(y - p.y) * 2, 20, 400)); return `${p.w} × ${p.h} px`; },
+    anchor: p => [p.x, p.y],
+    rotate(p, deg, cx, cy) {
+      [p.x, p.y] = rotAbout([p.x, p.y], cx, cy, deg);
+      p.angle = normDeg((p.angle || 0) + deg) || undefined;
+    },
+    handles: p => {
+      const a = (p.angle || 0) * D;
+      const [bx, by] = rotPt([p.x + p.w / 2, p.y + p.h / 2], [p.x, p.y], a).map(r1);
+      return [{ key: 'br', x: bx, y: by }];
+    },
+    drag(p, key, x, y) {
+      const a = -(p.angle || 0) * D;
+      const [lx, ly] = rotPt([x, y], [p.x, p.y], a);
+      p.w = Math.round(clamp(Math.abs(lx - p.x) * 2, 30, 600));
+      p.h = Math.round(clamp(Math.abs(ly - p.y) * 2, 20, 400));
+      return `${p.w} × ${p.h} px`;
+    },
     compile(p, out) {
       const x0 = p.x - p.w / 2, y0 = p.y - p.h / 2, x1 = p.x + p.w / 2, y1 = p.y + p.h / 2;
-      out.deco.plates.push({ x0, y0, x1, y1, id: p.id, color: p.color || 'slate' });
+      const ang = p.angle || 0;
+      out.deco.plates.push({ x0, y0, x1, y1, id: p.id, color: p.color || 'slate', ...(ang ? { angle: ang } : {}) });
       if (p.solid) {
-        out.solid(p, { type: 'seg', a: [x0, y0], b: [x1, y0], r: 2, e: 0.3, mu: 0.3, mat: 'plate' });
-        out.solid(p, { type: 'seg', a: [x0, y0], b: [x0, y1], r: 2, e: 0.3, mu: 0.3, mat: 'plate' });
-        out.solid(p, { type: 'seg', a: [x1, y0], b: [x1, y1], r: 2, e: 0.3, mu: 0.3, mat: 'plate' });
-        out.solid(p, { type: 'seg', a: [x0, y1], b: [x1, y1], r: 2, e: 0.3, mu: 0.3, mat: 'plate' });
+        const R = q => (ang ? rotPt(q, [p.x, p.y], ang * D).map(r1) : q);
+        const c0 = R([x0, y0]), c1 = R([x1, y0]), c2 = R([x1, y1]), c3 = R([x0, y1]);
+        out.solid(p, { type: 'seg', a: c0, b: c1, r: 2, e: 0.3, mu: 0.3, mat: 'plate' });
+        out.solid(p, { type: 'seg', a: c0, b: c3, r: 2, e: 0.3, mu: 0.3, mat: 'plate' });
+        out.solid(p, { type: 'seg', a: c1, b: c2, r: 2, e: 0.3, mu: 0.3, mat: 'plate' });
+        out.solid(p, { type: 'seg', a: c3, b: c2, r: 2, e: 0.3, mu: 0.3, mat: 'plate' });
       }
     },
     ends: () => [],
@@ -1707,9 +1781,24 @@ export const TYPES = {
     blurb: 'A nameplate or label for your machine.',
     create: (x, y) => ({ x, y, w: 150, h: 46, text: 'Kinetic' }),
     move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
-    handles: p => [{ key: 'br', x: r1(p.x + (p.w || 150) / 2), y: r1(p.y + (p.h || 46) / 2) }],
-    drag(p, key, x, y) { p.w = Math.round(clamp(Math.abs(x - p.x) * 2, 70, 360)); p.h = Math.round(clamp(Math.abs(y - p.y) * 2, 28, 120)); return `${p.w} × ${p.h} px`; },
-    compile(p, out) { out.deco.decos.push({ kind: 'plaque', id: p.id, x: p.x, y: p.y, w: p.w || 150, h: p.h || 46, text: p.text || 'Kinetic' }); },
+    anchor: p => [p.x, p.y],
+    rotate(p, deg, cx, cy) {
+      [p.x, p.y] = rotAbout([p.x, p.y], cx, cy, deg);
+      p.angle = normDeg((p.angle || 0) + deg) || undefined;
+    },
+    handles: p => {
+      const a = (p.angle || 0) * D;
+      const [bx, by] = rotPt([p.x + (p.w || 150) / 2, p.y + (p.h || 46) / 2], [p.x, p.y], a).map(r1);
+      return [{ key: 'br', x: bx, y: by }];
+    },
+    drag(p, key, x, y) {
+      const a = -(p.angle || 0) * D;
+      const [lx, ly] = rotPt([x, y], [p.x, p.y], a);
+      p.w = Math.round(clamp(Math.abs(lx - p.x) * 2, 70, 360));
+      p.h = Math.round(clamp(Math.abs(ly - p.y) * 2, 28, 120));
+      return `${p.w} × ${p.h} px`;
+    },
+    compile(p, out) { out.deco.decos.push({ kind: 'plaque', id: p.id, x: p.x, y: p.y, w: p.w || 150, h: p.h || 46, text: p.text || 'Kinetic', ...(p.angle ? { angle: p.angle } : {}) }); },
     ends: () => [],
     fields: G('Sign',
       { label: 'Text', kind: 'textinput', get: p => p.text || '', set: (p, v) => { p.text = v.slice(0, 24); } },
@@ -1758,7 +1847,7 @@ export const TYPES = {
   },
 };
 // a harp is a track with rods; it only needs its own entry to appear in the catalog
-for (const k of ['move', 'flip', 'compile', 'ends', 'fields']) TYPES.harp[k] = TYPES.track[k];
+for (const k of ['move', 'flip', 'rotate', 'anchor', 'compile', 'ends', 'fields']) TYPES.harp[k] = TYPES.track[k];
 
 export const CATALOG = [
   'track', 'curve', 'loop', 'spiral', 'basket', 'whisk',
@@ -2340,7 +2429,7 @@ export function attachPoints(p) {
 }
 
 // ---- saved & built-in Core Components (composed primitives)
-function partCenter(p) {
+export function partCenter(p) {
   if (p.pts && p.pts.length) {
     return [p.pts.reduce((a, q) => a + q[0], 0) / p.pts.length, p.pts.reduce((a, q) => a + q[1], 0) / p.pts.length];
   }
@@ -2350,7 +2439,7 @@ function partCenter(p) {
   if (p.c) return p.c.slice();
   if (p.funnel) return p.funnel.base.slice();
   if (p.coil) return [p.coil.cx, (p.coil.top + p.coil.bottom) / 2];
-  if (p.lift) return [(p.lift.top[0] + p.lift.bottom[0]) / 2, (p.lift.top[1] + p.lift.bottom[1]) / 2];
+  if (p.lift && p.lift.top) return [(p.lift.top[0] + p.lift.bottom[0]) / 2, (p.lift.top[1] + p.lift.bottom[1]) / 2];
   return [p.x ?? p.cx ?? 0, p.y ?? p.top ?? 0];
 }
 
@@ -2391,11 +2480,35 @@ export function packComponent(selectedParts, name = 'Custom component', blurb = 
 }
 
 export function instantiateComponent(scene, comp, x, y) {
+  // track channels already used in the scene before pasting so paired portals get a fresh channel
+  const existingChannels = new Set(scene.parts.filter(p => p.type === 'portal').map(p => p.channel || 1));
+  const counts = new Map();
+  for (const raw of comp.parts) {
+    if (raw.type === 'portal') {
+      const ch = raw.channel || 1;
+      counts.set(ch, (counts.get(ch) || 0) + 1);
+    }
+  }
+  const channelMap = new Map();
+  for (const [ch, cnt] of counts) {
+    if (cnt >= 2 && existingChannels.has(ch)) {
+      let free = 1;
+      while ((existingChannels.has(free) || [...channelMap.values()].includes(free)) && free < 6) free++;
+      if (!existingChannels.has(free) && ![...channelMap.values()].includes(free)) {
+        channelMap.set(ch, free);
+      } else {
+        let next = (ch % 6) + 1;
+        while (next !== ch && [...channelMap.values()].includes(next)) next = (next % 6) + 1;
+        channelMap.set(ch, next);
+      }
+    }
+  }
   const created = comp.parts.map(raw => {
     const p = clone(raw);
     const T = TYPES[p.type];
     p.id = uniqueId(scene, (T && T.prefix) || 'P');
     if (p.rotor) p.rotor.id = p.id;
+    if (p.type === 'portal' && channelMap.has(p.channel || 1)) p.channel = channelMap.get(p.channel || 1);
     movePart(p, x, y);
     scene.parts.push(p);
     return p;
@@ -2535,6 +2648,37 @@ export function movePart(p, dx, dy) { const T = TYPES[p.type]; if (T && T.move) 
 export function flipPart(p) { const T = TYPES[p.type]; if (T && T.flip) T.flip(p); }
 export function partEnds(p) { const T = TYPES[p.type]; return T && T.ends ? T.ends(p) : []; }
 export const canFlip = p => !!(TYPES[p.type] && TYPES[p.type].flip) && p.type !== 'gate';
+export const canRotate = p => !!(p && TYPES[p.type] && TYPES[p.type].rotate) && !(p.type === 'lever' && !p.arms);
+export function rotatePart(p, deg, cx, cy, orbitFixed = false) {
+  if (!p || !deg) return false;
+  if (cx == null || cy == null) [cx, cy] = partCenter(p);
+  if (canRotate(p)) {
+    TYPES[p.type].rotate(p, deg, cx, cy);
+    return true;
+  }
+  if (orbitFixed) {
+    const [ax, ay] = partCenter(p);
+    const [nx, ny] = rotAbout([ax, ay], cx, cy, deg);
+    movePart(p, r1(nx - ax), r1(ny - ay));
+    return true;
+  }
+  return false;
+}
+export function parseComponent(text) {
+  const obj = typeof text === 'string' ? JSON.parse(text) : text;
+  if (!obj || typeof obj !== 'object' || !Array.isArray(obj.parts) || !obj.parts.length) {
+    throw new Error('Not a valid component file');
+  }
+  for (const p of obj.parts) {
+    if (!p || typeof p !== 'object' || typeof p.type !== 'string' || !TYPES[p.type]) {
+      throw new Error(`Unknown part type: ${p && p.type ? p.type : 'missing'}`);
+    }
+  }
+  const name = (typeof obj.name === 'string' ? obj.name.trim().slice(0, 40) : '') || 'Imported component';
+  const blurb = (typeof obj.blurb === 'string' ? obj.blurb.trim().slice(0, 90) : '') || `${obj.parts.length} part${obj.parts.length > 1 ? 's' : ''}`;
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'component';
+  return { id: `${slug}_${Date.now().toString(36)}`, name, blurb, core: false, parts: clone(obj.parts) };
+}
 export const serialize = scene => JSON.stringify(scene);
 export function deserialize(text) {
   const s = JSON.parse(text);

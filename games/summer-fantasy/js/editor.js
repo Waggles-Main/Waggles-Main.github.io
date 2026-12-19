@@ -6,8 +6,8 @@ import { BALL_R } from './engine.js';
 import {
   TYPES, CATALOG, CORE_COMPONENTS, newPart, newKit, duplicatePart, movePart, flipPart, canFlip, partEnds, partName,
   nearestOnPoly, NOTES, noteName, SNAP_PX, lineTrack, slopeText, woodPts, remount, rotorAt, strikeHead, isLever,
-  riders, pivotOf, mountSockets, attachPoints, packComponent, instantiateComponent,
-  tabOf, VOICES, SWATCHES,
+  riders, pivotOf, mountSockets, attachPoints, packComponent, instantiateComponent, parseComponent,
+  rotatePart, canRotate, partCenter, tabOf, VOICES, SWATCHES,
 } from './scene.js';
 import { beatLines, soundRef } from './beat.js';
 
@@ -61,7 +61,22 @@ function inPoly(x, y, pts) {
   }
   return inside;
 }
+function polyDist(x, y, pts) {
+  if (inPoly(x, y, pts)) return 0;
+  let d = 1e9;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    d = Math.min(d, segDist(x, y, a[0], a[1], b[0], b[1]));
+  }
+  return d;
+}
 const box2poly = ([x0, y0, x1, y1]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+function rectPoly(cx, cy, w, h, deg = 0) {
+  const hw = w / 2, hh = h / 2, pts = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
+  if (!deg) return pts.map(([qx, qy]) => [cx + qx, cy + qy]);
+  const c = Math.cos(deg * D), s = Math.sin(deg * D);
+  return pts.map(([qx, qy]) => [cx + qx * c - qy * s, cy + qx * s + qy * c]);
+}
 const helixBox = h => [Math.min(h.cx, h.cx + (h.lean || 0)) - h.coilR - 6, h.top - 8, Math.max(h.cx, h.cx + (h.lean || 0)) + h.coilR + 6, h.bottom + 8];
 const liftBox = L => [L.bottom[0] - L.R - 10, L.top[1] - L.R - 10, L.bottom[0] + L.R + L.pinLen + 6, L.bottom[1] + L.R + 10];
 const hopper = s => [s.x - 24, s.y - BALL_R - 40, s.x + 24, s.y - BALL_R - 2];
@@ -127,6 +142,9 @@ export class Editor {
     this.box = null;           // the box being dragged out with Shift, for the renderer
     this.drag = null;
     this.snap = null;
+    this.guides = [];
+    this.pointerWorld = null;
+    this._deletedComp = null;
     this.dragSockets = [];
     this.grid = app.store.get('sf.grid') === '1';
     this.advancedMount = app.store.get('sf.advMount') === '1';
@@ -274,8 +292,8 @@ export class Editor {
       if (p.pts && !p.on && inPoly(x, y, woodPts(p))) d = 0;
       else if (!p.pts && !p.on && inPoly(x, y, padPoly(p))) d = 0;
     }
-    if (p.type === 'deco_plate') d = Math.min(d, boxDist(x, y, [p.x - p.w / 2, p.y - p.h / 2, p.x + p.w / 2, p.y + p.h / 2]));
-    if (p.type === 'deco_plaque') d = Math.min(d, boxDist(x, y, [p.x - (p.w || 150) / 2, p.y - (p.h || 46) / 2, p.x + (p.w || 150) / 2, p.y + (p.h || 46) / 2]));
+    if (p.type === 'deco_plate') d = Math.min(d, polyDist(x, y, rectPoly(p.x, p.y, p.w, p.h, p.angle || 0)));
+    if (p.type === 'deco_plaque') d = Math.min(d, polyDist(x, y, rectPoly(p.x, p.y, p.w || 150, p.h || 46, p.angle || 0)));
     if (p.type === 'deco_wheel') d = Math.min(d, Math.max(0, Math.hypot(x - p.x, y - p.y) - (p.r || 52)));
     if (p.type === 'ball') {
       d = Math.min(d, Math.max(0, Math.hypot(x - p.x, y - p.y) - BALL_R));
@@ -396,8 +414,8 @@ export class Editor {
     for (const id of own.funnels) { const f = layout.funnels.find(o => o.id === id); if (f) out.polys.push([f.left, f.right, f.base]); }
     for (const i of own.solids) { const s = layout.solids[i]; if (s && s.a) out.lines.push([s.a, s.b]); else if (s && s.c) out.circles.push([s.c[0], s.c[1], s.r]); }
     if (p.type === 'pad' && !p.on) out.polys.push(p.pts ? woodPts(p) : padPoly(p));
-    if (p.type === 'deco_plate') out.polys.push(box2poly([p.x - p.w / 2, p.y - p.h / 2, p.x + p.w / 2, p.y + p.h / 2]));
-    if (p.type === 'deco_plaque') out.polys.push(box2poly([p.x - (p.w || 150) / 2, p.y - (p.h || 46) / 2, p.x + (p.w || 150) / 2, p.y + (p.h || 46) / 2]));
+    if (p.type === 'deco_plate') out.polys.push(rectPoly(p.x, p.y, p.w, p.h, p.angle || 0));
+    if (p.type === 'deco_plaque') out.polys.push(rectPoly(p.x, p.y, p.w || 150, p.h || 46, p.angle || 0));
     if (p.type === 'deco_wheel') out.circles.push([p.x, p.y, p.r || 52]);
     if (p.type === 'ball') {
       out.circles.push([p.x, p.y, BALL_R]);
@@ -409,11 +427,34 @@ export class Editor {
     return out;
   }
 
+  bboxOf(p) {
+    const o = this.outlineOf(p);
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    const addPt = (x, y) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; };
+    for (const l of o.lines) for (const q of l) addPt(q[0], q[1]);
+    for (const poly of o.polys) for (const q of poly) addPt(q[0], q[1]);
+    for (const [x, y, r] of o.circles) { addPt(x - r, y - r); addPt(x + r, y + r); }
+    if (x0 > x1) {
+      const [cx, cy] = partCenter(p);
+      return [cx - 12, cy - 12, cx + 12, cy + 12];
+    }
+    return [x0, y0, x1, y1];
+  }
+
   handles() {
     if (this.multi) return [];
     const p = this.part();
-    const T = p && TYPES[p.type];
-    return T && T.handles ? T.handles(p) : [];
+    if (!p) return [];
+    const T = TYPES[p.type];
+    const hs = T && T.handles ? T.handles(p).slice() : [];
+    if (canRotate(p)) {
+      const [cx, cy] = partCenter(p);
+      const [x0, y0, x1] = this.bboxOf(p);
+      const stem = Math.max(26, 30 / this.app.view.s);
+      const bx = (x0 + x1) / 2, by = y0;
+      hs.push({ key: '__rot', rotate: true, x: bx, y: by - stem, baseX: bx, baseY: by, cx, cy });
+    }
+    return hs;
   }
 
   // ---------------------------------------------------------------- snapping
@@ -454,6 +495,34 @@ export class Editor {
     return best;
   }
 
+  alignMove(d, dx, dy, moving) {
+    const tol = 6 / this.app.view.s;
+    const refX = [], refY = [];
+    for (const o of this.scene.parts) {
+      if (o.type === 'frame' || moving.has(o.id)) continue;
+      const [ox, oy] = partCenter(o);
+      refX.push(ox); refY.push(oy);
+      for (const e of partEnds(o)) { refX.push(e.x); refY.push(e.y); }
+    }
+    if (!refX.length) return { dx, dy, guides: [] };
+    const [bx0, by0, bx1, by1] = d.origBox;
+    const mxs = [d.origAnchor[0] + dx, (bx0 + bx1) / 2 + dx, bx0 + dx, bx1 + dx];
+    const mys = [d.origAnchor[1] + dy, (by0 + by1) / 2 + dy, by0 + dy, by1 + dy];
+    let bestX = null, bestY = null, bdx = tol, bdy = tol;
+    for (const mx of mxs) for (const rx of refX) {
+      const err = Math.abs(rx - mx);
+      if (err <= bdx) { bdx = err; bestX = { delta: rx - mx, v: rx }; }
+    }
+    for (const my of mys) for (const ry of refY) {
+      const err = Math.abs(ry - my);
+      if (err <= bdy) { bdy = err; bestY = { delta: ry - my, v: ry }; }
+    }
+    const guides = [];
+    if (bestX) { dx = Math.round((dx + bestX.delta) * 10) / 10; guides.push({ axis: 'x', v: bestX.v }); }
+    if (bestY) { dy = Math.round((dy + bestY.delta) * 10) / 10; guides.push({ axis: 'y', v: bestY.v }); }
+    return { dx, dy, guides };
+  }
+
   // ---------------------------------------------------------------- pointer
 
   // world point and screen point; returns true if the editor took the press
@@ -474,12 +543,17 @@ export class Editor {
       // the handles cover a short part and it can no longer be moved
       let r = (touch ? 22 : 12) / this.app.view.s;
       for (let i = 0; i < hs.length; i++) for (let j = i + 1; j < hs.length; j++) {
-        if (hs[i].small || hs[j].small) continue;
+        if (hs[i].small || hs[j].small || hs[i].rotate || hs[j].rotate) continue;
         r = Math.min(r, Math.max(4 / this.app.view.s, Math.hypot(hs[i].x - hs[j].x, hs[i].y - hs[j].y) / 3));
       }
       let hb = null, hd = r;
       for (const h of hs) { const d = Math.hypot(h.x - x, h.y - y) * (h.small ? 1.3 : 1); if (d < hd) { hd = d; hb = h; } }
       if (hb) {
+        if (hb.rotate) {
+          const [cx, cy] = partCenter(p);
+          this.drag = { kind: 'rotate', cx, cy, a0: Math.atan2(y - cy, x - cx) / D, orig: clone(p), sx, sy };
+          return true;
+        }
         const T = TYPES[p.type];
         // a second click on a track's dot takes the dot out
         const now = performance.now(), L = this.lastTap;
@@ -501,21 +575,33 @@ export class Editor {
     const hit = this.hit(x, y);
     if (shift) {
       // Shift: add to the group, take out of it, or drag a box round several
-      if (!hit) { this.drag = { kind: 'box', sx, sy }; this.box = { x0: x, y0: y, x1: x, y1: y }; return true; }
+      if (!hit) { this.drag = { kind: 'box', add: true, sx, sy }; this.box = { x0: x, y0: y, x1: x, y1: y }; return true; }
       this.select(hit.id, { add: true });
       if (!this.group.includes(hit.id)) return true;
     } else {
-      if (!hit) return false;
+      if (!hit) {
+        if (touch) return false;
+        this.drag = { kind: 'box', add: false, sx, sy };
+        this.box = { x0: x, y0: y, x1: x, y1: y };
+        return true;
+      }
       if (!this.group.includes(hit.id)) this.select(hit.id);
       else if (hit.id !== this.sel) { this.sel = hit.id; this.select(hit.id, { keep: true }); }
     }
     const ps = this.withMounted(this.selected());
-    this.drag = { kind: 'press', x0: x, y0: y, sx, sy, orig: ps.map(clone) };
+    const cs = ps.map(partCenter);
+    const origAnchor = [cs.reduce((a, q) => a + q[0], 0) / cs.length, cs.reduce((a, q) => a + q[1], 0) / cs.length];
+    let bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
+    for (const q of ps) {
+      const [x0, y0, x1, y1] = this.bboxOf(q);
+      if (x0 < bx0) bx0 = x0; if (y0 < by0) by0 = y0; if (x1 > bx1) bx1 = x1; if (y1 > by1) by1 = y1;
+    }
+    this.drag = { kind: 'press', x0: x, y0: y, sx, sy, orig: ps.map(clone), origAnchor, origBox: [bx0, by0, bx1, by1] };
     return true;
   }
   isEndPoint(p, key) { const i = +key.slice(2); return i === 0 || i === p.pts.length - 1; }
 
-  move(x, y, sx, sy, shift) {
+  move(x, y, sx, sy, shift = false, alt = false) {
     const d = this.drag; if (!d) return;
     if (d.kind === 'draw') {
       const a = this.draft.a;
@@ -534,10 +620,24 @@ export class Editor {
     if (d.kind === 'box') {
       this.box.x1 = x; this.box.y1 = y;
       const n = this.inBox(this.box).length;
-      this.app.readout(n ? `${n} part${n > 1 ? 's' : ''}` : 'Drag round parts to pick them', sx, sy);
+      if (Math.hypot(sx - d.sx, sy - d.sy) >= 4) {
+        this.app.readout(n ? `${n} part${n > 1 ? 's' : ''}` : 'Drag round parts to pick them', sx, sy);
+      }
       return;
     }
     const p = this.part(); if (!p) { this.drag = null; return; }
+    if (d.kind === 'rotate') {
+      const a = Math.atan2(y - d.cy, x - d.cx) / D;
+      let delta = ((a - d.a0 + 540) % 360) - 180;
+      delta = shift ? Math.round(delta) : Math.round(delta / 5) * 5;
+      const np = clone(d.orig);
+      if (delta) rotatePart(np, delta, d.cx, d.cy);
+      const i = this.scene.parts.findIndex(q => q.id === np.id);
+      if (i >= 0) this.scene.parts[i] = np;
+      this.app.readout(`${delta >= 0 ? '+' : ''}${delta}°`, sx, sy);
+      this.app.markDirty();
+      return;
+    }
     if (d.kind === 'press') {
       if (Math.hypot(sx - d.sx, sy - d.sy) < 6) return;
       d.kind = 'move';
@@ -557,10 +657,14 @@ export class Editor {
           if (n.d < bd) { bd = n.d; s = { dx: n.x - lone.x, dy: n.y - lone.y, at: { x: n.x, y: n.y } }; }
         }
       }
-      this.snap = null; this.beatAt = null;
+      this.snap = null; this.beatAt = null; this.guides = [];
+      const moving = new Set(d.orig.map(o => o.id));
       if (s) { dx += s.dx; dy += s.dy; this.snap = s.at; }
       else if (this.grid) [dx, dy] = this.gridMove(d.orig, dx, dy);
-      const moving = new Set(d.orig.map(o => o.id));
+      else if (!alt) {
+        const al = this.alignMove(d, dx, dy, moving);
+        dx = al.dx; dy = al.dy; this.guides = al.guides;
+      }
       const lead = this.multi ? null : this.part();
       const origLead = lead ? d.orig.find(o => o.id === lead.id) : null;
       this.dragSockets = [];
@@ -568,7 +672,7 @@ export class Editor {
       if (origLead && this.canRide(origLead)) {
         if (!this.advancedMount) {
           const uh = this.aimUltrahand(origLead, dx, dy, moving);
-          if (uh.snapDelta) { dx += uh.snapDelta[0]; dy += uh.snapDelta[1]; }
+          if (uh.snapDelta) { dx += uh.snapDelta[0]; dy += uh.snapDelta[1]; this.guides = []; }
           aim = uh.aim;
         }
       }
@@ -602,11 +706,18 @@ export class Editor {
   }
   up() {
     const d = this.drag; if (!d) return;
-    this.drag = null; this.snap = null; this.glueAim = null; this.dragSockets = [];
+    this.drag = null; this.snap = null; this.glueAim = null; this.dragSockets = []; this.guides = [];
     this.app.readout(null);
     if (d.kind === 'box') {
-      const ids = this.inBox(this.box).map(p => p.id);
+      const b = this.box;
       this.box = null;
+      const ids = b ? this.inBox(b).map(p => p.id) : [];
+      if (!d.add) {
+        if (!ids.length) { this.select(null); return; }
+        this.group = ids; this.sel = ids[ids.length - 1];
+        this.select(this.sel, { keep: true });
+        return;
+      }
       if (!ids.length) return;
       const g = this.group.length ? this.group.slice() : this.sel ? [this.sel] : [];
       for (const id of ids) if (!g.includes(id)) g.push(id);
@@ -624,25 +735,23 @@ export class Editor {
       return;
     }
     const said = d.kind === 'move' && d.aim ? this.applyGlue(d.aim) : null;
-    if (d.kind === 'move' || d.kind === 'handle') { this.app.markDirty(); this.commit(); this.renderInspector(); }
+    if (d.kind === 'move' || d.kind === 'handle' || d.kind === 'rotate') { this.app.markDirty(); this.commit(); this.renderInspector(); }
     if (said) this.app.toast(...said);
   }
   cancel() {
     if (this.drag) { this.drag.aim = null; this.glueAim = null; }
-    this.dragSockets = [];
+    this.dragSockets = []; this.guides = [];
     if (this.drag && (this.drag.kind === 'draw' || this.drag.kind === 'box')) { this.drag = null; this.draft = null; this.box = null; this.snap = null; this.app.readout(null); return; }
     this.up();
   }
-  // parts lying wholly inside a box
+  // parts touched by a box
   inBox({ x0, y0, x1, y1 }) {
     const X0 = Math.min(x0, x1), X1 = Math.max(x0, x1), Y0 = Math.min(y0, y1), Y1 = Math.max(y0, y1);
     if (X1 - X0 < 4 && Y1 - Y0 < 4) return [];
-    const inside = (x, y) => x >= X0 && x <= X1 && y >= Y0 && y <= Y1;
     return this.scene.parts.filter(p => {
       if (p.type === 'frame') return false;
-      const o = this.outlineOf(p);
-      const pts = [...o.lines.flat(), ...o.polys.flat(), ...o.circles.flatMap(([x, y, r]) => [[x - r, y - r], [x + r, y + r]])];
-      return pts.length > 0 && pts.every(([x, y]) => inside(x, y));
+      const [px0, py0, px1, py1] = this.bboxOf(p);
+      return px0 <= X1 && px1 >= X0 && py0 <= Y1 && py1 >= Y0;
     });
   }
 
@@ -835,6 +944,62 @@ export class Editor {
     if (copies.length === 1) this.select(copies[0].id);
     else { this.group = copies.map(c => c.id); this.sel = this.group[this.group.length - 1]; this.select(this.sel, { keep: true }); }
   }
+  copy() {
+    const ps = this.selected(); if (!ps.length) return false;
+    const src = this.withMounted(ps);
+    const comp = packComponent(src, 'Clipboard', `${src.length} part${src.length > 1 ? 's' : ''}`);
+    if (!comp) return false;
+    const cs = src.map(partCenter);
+    const cx = Math.round((cs.reduce((a, q) => a + q[0], 0) / cs.length) * 10) / 10;
+    const cy = Math.round((cs.reduce((a, q) => a + q[1], 0) / cs.length) * 10) / 10;
+    this.app.store.set('sf.clip', JSON.stringify({ comp, cx, cy }));
+    this.app.toast(`Copied ${src.length > 1 ? `${src.length} parts` : partName(src[0])}`);
+    return true;
+  }
+  cut() {
+    if (!this.copy()) return;
+    this.remove();
+  }
+  paste(at = null) {
+    const raw = this.app.store.get('sf.clip');
+    if (!raw) return null;
+    let clip;
+    try { clip = JSON.parse(raw); } catch { return null; }
+    if (!clip || !clip.comp || !Array.isArray(clip.comp.parts) || !clip.comp.parts.length) return null;
+    const hasLift = this.scene.parts.some(p => p.type === 'lift');
+    const parts = clip.comp.parts.filter(p => TYPES[p.type] && !(TYPES[p.type].one && hasLift));
+    if (parts.length < clip.comp.parts.length) this.app.toast('One chain lift per machine');
+    if (!parts.length) return null;
+    let tx, ty;
+    if (at) { [tx, ty] = at; }
+    else if (this.pointerWorld) { [tx, ty] = this.pointerWorld; }
+    else { tx = (clip.cx ?? this.app.view.cx) + 40; ty = (clip.cy ?? this.app.view.cy) + 40; }
+    const ps = instantiateComponent(this.scene, { ...clip.comp, parts }, Math.round(tx), Math.round(ty));
+    if (!ps.length) return null;
+    this.app.markDirty(); this.commit();
+    if (ps.length === 1) this.select(ps[0].id);
+    else { this.group = ps.map(q => q.id); this.sel = ps[ps.length - 1].id; this.select(this.sel, { keep: true }); }
+    this.app.toast(`Pasted ${ps.length > 1 ? `${ps.length} parts` : partName(ps[0])}`);
+    return ps;
+  }
+  rotate(deg) {
+    const sel = this.selected(); if (!sel.length) return false;
+    if (sel.length === 1 && !canRotate(sel[0])) {
+      this.app.toast("That part can't be turned");
+      return false;
+    }
+    const ps = this.withMounted(sel);
+    if (ps.length === 1) {
+      rotatePart(ps[0], deg);
+    } else {
+      const cs = ps.map(partCenter);
+      const cx = cs.reduce((a, q) => a + q[0], 0) / cs.length;
+      const cy = cs.reduce((a, q) => a + q[1], 0) / cs.length;
+      for (const p of ps) rotatePart(p, deg, cx, cy, true);
+    }
+    this.app.markDirty(); this.commit(); this.renderInspector();
+    return true;
+  }
   flip() {
     if (this.multi) return;
     const p = this.part(); if (!p || !canFlip(p)) return;
@@ -901,6 +1066,57 @@ export class Editor {
     this.app.closeSheets();
     this.app.toast(`Saved "${comp.name}" to My Components`);
   }
+  renameComponent(id, name) {
+    const c = this.components.find(x => x.id === id);
+    if (!c) return;
+    const clean = name.trim().slice(0, 40);
+    if (!clean || clean === c.name) { this.renderCatalog(); return; }
+    c.name = clean;
+    this.saveComponents();
+    this.renderCatalog();
+    this.app.toast(`Renamed to "${c.name}"`);
+  }
+  exportComponent(id) {
+    const c = this.components.find(x => x.id === id);
+    if (!c) return;
+    const slug = (c.name || 'component').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'component';
+    const blob = new Blob([JSON.stringify({ name: c.name, blurb: c.blurb, parts: c.parts }, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `${slug}.rhoadspart.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    this.app.toast(`Exported "${c.name}"`);
+  }
+  importComponentText(text) {
+    try {
+      const comp = parseComponent(text);
+      this.components.unshift(comp);
+      this.saveComponents();
+      this.cat = 'My Components';
+      this.renderCatalog();
+      this.app.toast(`Imported "${comp.name}"`);
+      return comp;
+    } catch (err) {
+      this.app.toast(`Could not import component: ${err.message}`);
+      return null;
+    }
+  }
+  deleteComponent(id) {
+    const idx = this.components.findIndex(c => c.id === id);
+    if (idx < 0) return;
+    const [removed] = this.components.splice(idx, 1);
+    this._deletedComp = { comp: removed, idx };
+    this.saveComponents();
+    this.renderCatalog();
+    this.app.toast(`Removed "${removed.name}"`, 'Undo', () => {
+      if (!this._deletedComp) return;
+      const { comp, idx: at } = this._deletedComp;
+      this._deletedComp = null;
+      this.components.splice(Math.min(at, this.components.length), 0, comp);
+      this.saveComponents();
+      this.renderCatalog();
+    });
+  }
 
   // ---------------------------------------------------------------- sheets
 
@@ -920,7 +1136,27 @@ export class Editor {
     $('comp-cancel').onclick = () => this.app.closeSheets();
     $('comp-confirm').onclick = () => this.confirmSaveComponent();
     $('comp-name').onkeydown = e => { if (e.key === 'Enter') this.confirmSaveComponent(); };
-    $('cat-search').oninput = () => this.renderCatalog();
+    const cib = $('comp-import-btn');
+    if (cib) cib.onclick = () => $('comp-file') && $('comp-file').click();
+    const cf = $('comp-file');
+    if (cf) cf.onchange = async e => {
+      const f = e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      if (f.size > 1e6) { this.app.toast('That file is too big to be a component'); return; }
+      this.importComponentText(await f.text());
+    };
+    const search = $('cat-search');
+    search.oninput = () => this.renderCatalog();
+    search.onkeydown = e => {
+      if (e.key === 'Enter') {
+        const first = $('cat-grid').querySelector('.card:not(:disabled)');
+        if (first) { e.preventDefault(); first.click(); }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        if (search.value) { search.value = ''; this.renderCatalog(); }
+        else { search.blur(); this.app.closeSheets(); }
+      }
+    };
     for (const b of document.querySelectorAll('#cat-tabs button')) b.onclick = () => { this.cat = b.dataset.cat; this.renderCatalog(); };
     addEventListener('keydown', e => this.key(e));
   }
@@ -928,17 +1164,36 @@ export class Editor {
   key(e) {
     if (this.app.mode !== 'build') return;
     if (e.target.closest && e.target.closest('input,textarea,select')) return;
+    if (e.key === '/' && !$('sheet-parts').hidden) {
+      e.preventDefault();
+      const s = $('cat-search');
+      setTimeout(() => { s.focus(); s.select(); }, 0);
+      return;
+    }
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); }
-    else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); this.redo(); }
-    else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); this.duplicate(); }
-    else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); this.selectAll(); }
+    const kLow = e.key.toLowerCase();
+    if (mod && kLow === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); }
+    else if (mod && kLow === 'y') { e.preventDefault(); this.redo(); }
+    else if (mod && kLow === 'c') { if (this.sel) { e.preventDefault(); this.copy(); } }
+    else if (mod && kLow === 'x') { if (this.sel) { e.preventDefault(); this.cut(); } }
+    else if (mod && kLow === 'v') { e.preventDefault(); this.paste(); }
+    else if (mod && kLow === 'd') { e.preventDefault(); this.duplicate(); }
+    else if (mod && kLow === 'a') { e.preventDefault(); this.selectAll(); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { if (this.sel) { e.preventDefault(); this.remove(); } }
-    else if (e.key === 'Escape') { if (this.tool) this.setTool(this.tool); else this.select(null); }
-    else if (e.key === 't' || e.key === 'T') this.setTool('draw');
-    else if (e.key === 'f' || e.key === 'F') this.flip();
-    else if (e.key === 'a' || e.key === 'A') this.openCatalog();
-    else if (e.key === 'g' || e.key === 'G') this.setGrid(!this.grid);
+    else if (e.key === 'Escape') {
+      if (!$('sheet-parts').hidden) {
+        const s = $('cat-search');
+        if (s.value) { s.value = ''; this.renderCatalog(); }
+        else this.app.closeSheets();
+      } else if (this.tool) this.setTool(this.tool);
+      else this.select(null);
+    }
+    else if (kLow === 't') this.setTool('draw');
+    else if (kLow === 'f') this.flip();
+    else if (kLow === 'q') { if (this.sel) { e.preventDefault(); this.rotate(e.shiftKey ? -1 : -15); } }
+    else if (kLow === 'e') { if (this.sel) { e.preventDefault(); this.rotate(e.shiftKey ? 1 : 15); } }
+    else if (kLow === 'a') this.openCatalog();
+    else if (kLow === 'g') this.setGrid(!this.grid);
     else if (e.key.startsWith('Arrow') && this.sel) {
       e.preventDefault();
       const k = e.shiftKey ? 10 : 1;
@@ -951,6 +1206,8 @@ export class Editor {
     const qs = $('cat-search').value.trim().toLowerCase();
     for (const b of document.querySelectorAll('#cat-tabs button')) b.setAttribute('aria-pressed', String(b.dataset.cat === this.cat));
     const hasLift = this.scene.parts.some(p => p.type === 'lift');
+    const bar = $('comp-bar');
+    if (bar) bar.hidden = this.cat !== 'My Components';
     const cards = [];
     if (this.cat === 'Track' || (this.cat === 'All' && qs && 'draw straight track'.includes(qs))) {
       if (!qs || 'draw straight track drag'.includes(qs)) {
@@ -981,21 +1238,46 @@ export class Editor {
         if (qs && !hay.includes(qs)) continue;
         cards.push(`<button class="card" data-comp="${esc(c.id)}">
           <span class="ico">${icon('component', CAT_COLOR['My Components'])}</span>
-          <span class="txt"><b>${esc(c.name)}</b><small>${esc(c.blurb || `${c.parts.length} parts`)}</small></span>
+          <span class="txt"><b data-comp-title="${esc(c.id)}">${esc(c.name)}</b><small>${esc(c.blurb || `${c.parts.length} parts`)}</small></span>
           <span class="tag" style="--c:${CAT_COLOR['My Components']}">${c.core ? 'Core' : 'Saved'}</span>
-          ${c.core ? '' : `<span class="del" data-del="${esc(c.id)}" title="Delete saved component" role="button" tabindex="0">✕</span>`}</button>`);
+          ${c.core ? '' : `<span class="comp-acts">
+            <span class="act" data-ren="${esc(c.id)}" title="Rename component" role="button" tabindex="0">✎</span>
+            <span class="act" data-exp="${esc(c.id)}" title="Export component" role="button" tabindex="0">⬇</span>
+            <span class="act del-btn" data-del="${esc(c.id)}" title="Delete saved component" role="button" tabindex="0">✕</span>
+          </span>`}</button>`);
       }
     }
     $('cat-grid').innerHTML = cards.join('') || '<p class="empty">Nothing matches that.</p>';
     for (const b of $('cat-grid').querySelectorAll('.card')) {
       b.onclick = ev => {
+        if (ev.target.closest && ev.target.closest('input')) { ev.stopPropagation(); return; }
         const del = ev.target.closest && ev.target.closest('[data-del]');
-        if (del) {
+        if (del) { ev.stopPropagation(); this.deleteComponent(del.dataset.del); return; }
+        const exp = ev.target.closest && ev.target.closest('[data-exp]');
+        if (exp) { ev.stopPropagation(); this.exportComponent(exp.dataset.exp); return; }
+        const ren = ev.target.closest && ev.target.closest('[data-ren]');
+        if (ren) {
           ev.stopPropagation();
-          this.components = this.components.filter(c => c.id !== del.dataset.del);
-          this.saveComponents();
-          this.renderCatalog();
-          this.app.toast('Removed saved component');
+          const id = ren.dataset.ren, c = this.components.find(x => x.id === id);
+          const titleEl = b.querySelector('[data-comp-title]');
+          if (!c || !titleEl) return;
+          const inp = document.createElement('input');
+          inp.className = 'comp-ren-inp'; inp.value = c.name; inp.maxLength = 40;
+          titleEl.replaceWith(inp);
+          inp.focus(); inp.select();
+          let done = false;
+          const finish = save => {
+            if (done) return; done = true;
+            if (save) this.renameComponent(id, inp.value);
+            else this.renderCatalog();
+          };
+          inp.onclick = e => e.stopPropagation();
+          inp.onkeydown = e => {
+            e.stopPropagation();
+            if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+            else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+          };
+          inp.onblur = () => finish(true);
           return;
         }
         if (b.dataset.action === 'draw') { this.app.closeSheets(); if (this.tool !== 'draw') this.setTool('draw'); return; }
@@ -1054,7 +1336,7 @@ export class Editor {
         row.innerHTML = `<label>${esc(fd.label)}</label><input class="tinput" value="${esc(fd.get(p))}" maxlength="24">`;
         const inp = row.querySelector('input');
         inp.oninput = () => { fd.set(this.part(), inp.value); this.app.markDirty(); };
-        inp.onchange = () => this.changed(false);
+        inp.onchange = () => { fd.set(this.part(), inp.value); this.changed(false); };
       } else if (fd.kind === 'seg') {
         const v = fd.get(p);
         row.innerHTML = `<label>${esc(fd.label)}</label><div class="seg small">${fd.options.map(([val, txt]) =>
@@ -1069,7 +1351,7 @@ export class Editor {
           <input type="range" min="${fd.min}" max="${fd.max}" step="${fd.step}" value="${v}" aria-label="${esc(fd.label)}">${fd.hint ? `<small class="hint">${esc(fd.hint)}</small>` : ''}`;
         const [num, inp] = row.querySelectorAll('input');
         inp.oninput = () => { fd.set(this.part(), +inp.value); num.value = show(inp.value); this.app.markDirty(); live(); };
-        inp.onchange = () => this.changed(false);
+        inp.onchange = () => { fd.set(this.part(), +inp.value); num.value = show(inp.value); this.changed(false); live(); };
         num.onchange = () => {
           let x = +num.value;
           if (!Number.isFinite(x)) { num.value = show(fd.get(this.part())); return; }
@@ -1111,7 +1393,7 @@ export class Editor {
             const [num, rng] = pair;
             const dp = kName === 'weight' ? 2 : kName === 'r' ? 1 : 0;
             rng.oninput = () => { this.part().arms[ai][kName] = +rng.value; num.value = (+rng.value).toFixed(dp); this.app.markDirty(); live(); };
-            rng.onchange = () => this.changed(false);
+            rng.onchange = () => { this.part().arms[ai][kName] = +rng.value; num.value = (+rng.value).toFixed(dp); this.changed(false); live(); };
             num.onchange = () => {
               let x = +num.value;
               if (!Number.isFinite(x)) { num.value = (+this.part().arms[ai][kName]).toFixed(dp); return; }
@@ -1145,7 +1427,7 @@ export class Editor {
         row.innerHTML = `<label>${esc(fd.label)}</label><div class="swatches">
           <button class="def" data-c="" aria-pressed="${!v}">Default</button>
           ${SWATCHES.map(c => `<button data-c="${c}" style="--c:${c}" aria-label="${c}" aria-pressed="${c === v}"></button>`).join('')}
-          <input type="color" value="${custom ? v : v || '#ff5722'}" aria-label="Any colour" title="Any colour"></div>${fd.hint ? `<small class="hint">${esc(fd.hint)}</small>` : ''}`;
+          <input type="color" value="${esc(custom ? v : v || '#ff5722')}" aria-label="Any colour" title="Any colour"></div>${fd.hint ? `<small class="hint">${esc(fd.hint)}</small>` : ''}`;
         for (const b of row.querySelectorAll('button[data-c]')) b.onclick = () => { fd.set(this.part(), b.dataset.c || null); this.changed(true); };
         const inp = row.querySelector('input');
         inp.oninput = () => { fd.set(this.part(), inp.value); this.app.markDirty(); };
