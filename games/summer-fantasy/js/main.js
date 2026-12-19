@@ -77,7 +77,7 @@ function rebuild() {
   transfer(old, w);
   app.layout = layout; app.world = w;
   makeRenderer();
-  syncWarn();
+  syncWarn(); syncCount();
 }
 
 function transfer(old, w) {
@@ -116,6 +116,15 @@ function transfer(old, w) {
   }
   // a ball part added just now
   for (const d of defs.values()) if (!seen.has(d.id)) { const n = w.addPlaced(d); n.id = Math.max(0, ...w.balls.map(o => o.id)) + 1; }
+  // adding the first ball drop or chain lift to an empty machine starts balls flowing
+  if (!old.lift && !old.spawns.length && (w.lift || w.spawns.length) && !w.balls.some(b => !b.part)) {
+    const n = Math.max(1, Math.min(MAX_BALLS, app.scene.balls || 8));
+    for (let i = 0; i < n; i++) {
+      const b = w.addBall(0, 0);
+      b.id = Math.max(0, ...w.balls.map(o => o.id)) + 1;
+      w.respawn(b);
+    }
+  }
   for (const r of w.rotors) { const o = old.rotorById[r.id]; if (o) { r.theta = o.theta; r.omega = o.omega; r.transform(); } }
   // glued parts carry over joint by joint; one just glued on starts as built
   for (const g of w.rigs) g.sync(old);
@@ -138,6 +147,8 @@ function reset() {
   toast('Back to the start');
 }
 app.reset = reset;
+app.rebuild = rebuild;
+app.load = load;
 
 app.markDirty = () => { app.dirty = true; };
 
@@ -378,6 +389,7 @@ app.editor = editor;
 
 const pointers = new Map();
 let gesture = null;
+let spaceDown = false, spacePanned = false;
 
 function ballAt(wx, wy) {
   const tol = Math.max(BALL_R + 6, 22 / view.s);
@@ -402,13 +414,22 @@ function release() {
   b.state = 'free'; b.hold = null; b.still = 0;
 }
 
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerleave', () => { editor.pointerWorld = null; });
 canvas.addEventListener('pointerdown', e => {
   sound.unlock(); hideHint();
   try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic or already gone */ }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 1) {
     const [wx, wy] = toWorld(e.clientX, e.clientY);
-    if (app.mode === 'build' && editor.down(wx, wy, e.clientX, e.clientY, e.pointerType === 'touch', e.shiftKey)) { gesture = { kind: 'edit' }; return; }
+    if (e.pointerType !== 'touch') editor.pointerWorld = [wx, wy];
+    if (app.mode === 'build' && (e.button === 1 || e.button === 2 || spaceDown)) {
+      if (spaceDown) spacePanned = true;
+      app.follow = null; target = null;
+      gesture = { kind: 'pan', x0: e.clientX, y0: e.clientY, cx: view.cx, cy: view.cy };
+      return;
+    }
+    if (app.mode === 'build' && e.button === 0 && editor.down(wx, wy, e.clientX, e.clientY, e.pointerType === 'touch', e.shiftKey)) { gesture = { kind: 'edit' }; return; }
     if (app.mode === 'play') { const f = flipperAt(wx, wy); if (f) { app.world.fire(f, 0.25); gesture = { kind: 'flip' }; return; } }
     gesture = { kind: 'press', x0: e.clientX, y0: e.clientY, t0: performance.now(), ball: app.mode === 'play' ? ballAt(wx, wy) : null, cx: view.cx, cy: view.cy };
   } else if (pointers.size === 2) {
@@ -419,13 +440,14 @@ canvas.addEventListener('pointerdown', e => {
   }
 });
 canvas.addEventListener('pointermove', e => {
+  if (e.pointerType !== 'touch') editor.pointerWorld = toWorld(e.clientX, e.clientY);
   if (!pointers.has(e.pointerId)) {
-    if (app.mode === 'build' && e.pointerType === 'mouse') canvas.style.cursor = editor.tool ? '' : editor.hit(...toWorld(e.clientX, e.clientY)) ? 'pointer' : '';
+    if (app.mode === 'build' && e.pointerType === 'mouse' && !spaceDown) canvas.style.cursor = editor.tool ? '' : editor.hit(...toWorld(e.clientX, e.clientY)) ? 'pointer' : '';
     return;
   }
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (!gesture) return;
-  if (gesture.kind === 'edit') { const [wx, wy] = toWorld(e.clientX, e.clientY); editor.move(wx, wy, e.clientX, e.clientY, e.shiftKey); return; }
+  if (gesture.kind === 'edit') { const [wx, wy] = toWorld(e.clientX, e.clientY); editor.move(wx, wy, e.clientX, e.clientY, e.shiftKey, e.altKey); return; }
   if (gesture.kind === 'pinch' && pointers.size >= 2) {
     const [a, b] = [...pointers.values()];
     const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
@@ -512,8 +534,12 @@ function setMode(m) {
   $('build-dock').hidden = m !== 'build';
   app.closeSheets(); hideHint();
   release(); app.follow = null;
-  if (m === 'play') { editor.select(null); $('selbar').hidden = true; if (editor.tool) editor.setTool(editor.tool); }
-  else if (!store.get('sf.built')) { store.set('sf.built', '1'); toast('Drag a part to move it. Pull its dots to reshape it.'); }
+  if (m === 'play') {
+    editor.select(null); $('selbar').hidden = true; if (editor.tool) editor.setTool(editor.tool);
+    if (spaceDown) { spaceDown = false; spacePanned = false; delete document.body.dataset.pan; }
+  } else if (!store.get('sf.built') && store.get('sf.tour') === 'done') {
+    store.set('sf.built', '1'); toast('Drag a part to move it. Drag empty space to box select.');
+  }
   makeRenderer(); syncWarn(); syncMenu(); syncPlay();
 }
 for (const b of document.querySelectorAll('#mode button')) b.onclick = () => setMode(b.dataset.mode);
@@ -586,17 +612,35 @@ const flipSide = e => (e.key === 'z' || e.key === 'Z' ? 'left' : e.key === '/' |
   : app.mode === 'play' && e.code === 'ShiftLeft' ? 'left' : app.mode === 'play' && e.code === 'ShiftRight' ? 'right' : null);
 addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('input,textarea,select')) return;
+  if (e.key === '/' && !$('sheet-parts').hidden) return;
   if (e.ctrlKey || e.metaKey || e.repeat) return;
   const side = flipSide(e);
   if (side && app.world && app.world.flippers.length) { e.preventDefault(); sound.unlock(); app.world.press(side, true); }
 }, true);
-addEventListener('keyup', e => { const side = flipSide(e); if (side && app.world) app.world.press(side, false); });
-addEventListener('blur', () => { if (app.world) { app.world.press('left', false); app.world.press('right', false); } });
+addEventListener('keyup', e => {
+  if (e.key === ' ' && spaceDown) {
+    const panned = spacePanned;
+    spaceDown = false; spacePanned = false;
+    delete document.body.dataset.pan;
+    if (!panned) togglePlay();
+  }
+  const side = flipSide(e); if (side && app.world) app.world.press(side, false);
+});
+addEventListener('blur', () => {
+  if (spaceDown) { spaceDown = false; spacePanned = false; delete document.body.dataset.pan; }
+  if (app.world) { app.world.press('left', false); app.world.press('right', false); }
+});
 
 addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('input,textarea,select')) return;
   if (e.ctrlKey || e.metaKey) return;
-  if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+  if (e.key === ' ') {
+    e.preventDefault();
+    if (!e.repeat) {
+      if (app.mode === 'build') { spaceDown = true; spacePanned = false; document.body.dataset.pan = '1'; }
+      else togglePlay();
+    }
+  }
   else if (e.key === 'm' || e.key === 'M') $('sound').click();
   else if (e.key === 'r' || e.key === 'R') reset();
   else if (e.key === '0') { app.follow = null; target = fitView(); }
@@ -968,11 +1012,15 @@ function startFrom(scene, msg, { shared = false } = {}) {
   app.closeSheets();
   if (msg) toast(msg);
 }
-
 $('m-lib').onclick = () => { flushSave({ forceThumb: true }); renderLibrary(); app.openSheet('sheet-library'); };
 $('m-examples').onclick = () => { renderExamples(); app.openSheet('sheet-examples'); };
-$('m-summer').onclick = () => { startFrom(PRESETS.summer(), 'Summer Fantasy, as built'); setMode('play'); };
+$('m-summer').onclick = () => { tour.hide(); startFrom(PRESETS.summer(), 'Summer Fantasy, as built'); setMode('play'); };
 $('m-blank').onclick = () => { startFrom(PRESETS.blank(), 'Blank canvas. Open + Parts to start building.'); setMode('build'); };
+$('m-tour').onclick = () => {
+  startFrom(PRESETS.blank());
+  setMode('build');
+  tour.start();
+};
 
 $('share-remix').onclick = () => {
   if (!app.scene) return;
@@ -1038,6 +1086,7 @@ async function openFromHash() {
   try {
     const s = await decodeShare(location.hash);
     delete s.id; // shared machine is never saved until Remix
+    tour.hide();
     document.body.dataset.mode = 'play';
     startFrom(s, null, { shared: true });
     setMode('play');
@@ -1051,7 +1100,7 @@ async function openFromHash() {
 
 addEventListener('hashchange', () => { openFromHash(); });
 
-// ---------------------------------------------------------------- hint
+// ---------------------------------------------------------------- hint & walkthrough
 
 let hintHidden = false;
 function hideHint() {
@@ -1059,6 +1108,84 @@ function hideHint() {
   const h = $('hint'); if (h) h.classList.add('gone');
 }
 setTimeout(hideHint, 9000);
+
+const tour = {
+  active: false,
+  step: 0,
+  start() {
+    if (app.scene && app.scene.origin === 'summer') return;
+    this.active = true; this.step = 0;
+    hideHint();
+    this.sync();
+  },
+  hide() {
+    this.active = false;
+    const el = $('tour'); if (el) el.hidden = true;
+  },
+  done(skipped = false) {
+    this.hide();
+    store.set('sf.tour', 'done');
+    if (!skipped) toast('Nice! Your bell rang — keep building or open Menu for Summer Fantasy.');
+  },
+  onEvent(e) {
+    if (!this.active || this.step !== 4 || app.mode !== 'play') return;
+    if (e.type === 'hit' && (e.mat === 'bell' || e.mat === 'bumper')) this.done(false);
+  },
+  sync() {
+    const el = $('tour'); if (!el) return;
+    if (!this.active || !app.scene || app.scene.origin === 'summer') { el.hidden = true; return; }
+    const ps = app.scene.parts;
+    const hasDrop = ps.some(p => p.type === 'drop');
+    const hasTrack = ps.some(p => p.type === 'track');
+    const hasBell = ps.some(p => p.type === 'bell');
+    let step, text, targetEl, dir;
+    if (!hasDrop) {
+      step = 1; text = 'Open + Parts and add a Ball drop';
+      targetEl = $('add'); dir = 'down';
+    } else if (!hasTrack) {
+      step = 2; text = 'Put a Track under the drop';
+      targetEl = $('add'); dir = 'down';
+    } else if (!hasBell) {
+      step = 3; text = 'Put a Bell where the ball lands';
+      targetEl = $('add'); dir = 'down';
+    } else {
+      step = 4;
+      text = app.mode === 'play'
+        ? 'Listen for your bell to ring — switch to Build if the ball misses'
+        : 'Press Play and hear your bell ring';
+      targetEl = document.querySelector('#mode button[data-mode="play"]'); dir = 'up';
+    }
+    this.step = step;
+    $('tour-step').textContent = `Step ${step} of 4`;
+    $('tour-text').textContent = text;
+    el.hidden = false;
+    el.dataset.dir = dir;
+    const tw = el.offsetWidth || 280, th = el.offsetHeight || 58;
+    const r = targetEl && targetEl.getBoundingClientRect();
+    if (!r || !r.width) {
+      el.dataset.dir = '';
+      el.style.left = Math.max(12, Math.round((view.W - tw) / 2)) + 'px';
+      el.style.top = '72px';
+      return;
+    }
+    const cx = r.left + r.width / 2;
+    const left = Math.max(12, Math.min(view.W - tw - 12, Math.round(cx - tw / 2)));
+    let top = dir === 'down' ? Math.round(r.top - th - 14) : Math.round(r.bottom + 12);
+    if (dir === 'down' && !$('selbar').hidden) {
+      const sr = $('selbar').getBoundingClientRect();
+      if (sr.height) top = Math.min(top, Math.round(sr.top - th - 12));
+    }
+    if (dir === 'down' && !$('sheet-parts').hidden && view.W < 900) {
+      el.dataset.dir = '';
+      top = 72;
+    }
+    el.style.left = left + 'px';
+    el.style.top = Math.max(12, Math.min(view.H - th - 12, top)) + 'px';
+    el.style.setProperty('--ax', Math.max(18, Math.min(tw - 18, Math.round(cx - left))) + 'px');
+  },
+};
+$('tour-skip').onclick = () => tour.done(true);
+app.tour = tour;
 
 // ---------------------------------------------------------------- dev overlay (?ref=url&alpha=0.5)
 
@@ -1080,9 +1207,11 @@ function frame(now) {
     const id = eventPart(e, app.layout.owner), V = id && app.layout.voices[id];
     app.renderer.event(e, id);
     if (V) sound.voiced(e, V, id); else sound.event(e);
+    tour.onEvent(e);
   }
   w.events.length = 0;
   sound.update(w, app.playing ? dt * app.speed : 0, view);
+  if (tour.active) tour.sync();
 
   if (app.follow && w.balls.includes(app.follow) && app.follow.state !== 'wait') {
     const k = 1 - Math.exp(-dt * 5);
@@ -1106,6 +1235,7 @@ function frame(now) {
     sel: build ? editor.outline() : null,
     handles: build ? editor.handles() : null,
     snap: build ? editor.snap : null,
+    guides: build ? editor.guides : null,
     draft: build ? editor.draft : null,
     box: build ? editor.box : null,
     glue: build ? editor.glueAim : null,
@@ -1132,7 +1262,8 @@ if (q.has('summer')) {
   load(PRESETS.blank(), { balls: 0, warm: 0 });
   setMode('build');
   const h = $('hint');
-  if (h) h.innerHTML = 'Open <b>+ Parts</b> to add tracks &amp; parts &middot; Drag handles to shape &middot; Menu for <b>Summer Fantasy</b>';
+  if (h) h.innerHTML = 'Open <b>+ Parts</b> to add parts &middot; Drag empty space to box select &middot; Space or right-drag to pan';
+  if (!q.has('selftest') && !location.hash.startsWith(SHARE_PREFIX) && store.get('sf.tour') !== 'done') tour.start();
 }
 resize();
 Object.assign(view, fitView()); target = null;
@@ -1144,3 +1275,4 @@ requestAnimationFrame(t => { last = t; frame(t); });
 
 // for poking at it from the console
 window.SF = { app, view, sound, editor, get world() { return app.world; }, get renderer() { return app.renderer; } };
+if (q.has('selftest')) import('../test/ui.mjs').then(m => m.run(window.SF));

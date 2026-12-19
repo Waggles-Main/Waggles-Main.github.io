@@ -105,18 +105,18 @@ B1 and B3 above, with their tests.
 | A scripted browser test that clicks, drags, edits on every tab, deletes and undoes every catalog part (it would have caught B1) | M |
 | README and MECHANISMS brought up to date (B4) | S |
 
-### M2. Build faster (P0)
+### M2. Build faster (P0) — Done
 
-| Item | Size |
-|---|---|
-| Copy and paste (Ctrl+C, Ctrl+V), groups included | S |
-| Box select by dragging on empty space | M |
-| Rotate any part where it makes sense (handle, and R to turn 15°) | M |
-| Alignment guides while dragging: line up with other parts' centres and ends | M |
-| Search box in the parts catalog | S |
-| My Components: rename, delete, export | S |
-| A first-run walkthrough: place a drop, a track, a bell, press Play | M |
-| Check that every inspector change can be undone | S |
+| Item | Size | State |
+|---|---|---|
+| Copy and paste (Ctrl+C, Ctrl+X, Ctrl+V), groups included | S | Done |
+| Box select by dragging on empty space (pan on Space/middle/right-drag) | M | Done |
+| Rotate any part where it makes sense (handle, and Q/E to turn 15°, Shift 1°) | M | Done |
+| Alignment guides while dragging: line up with other parts' centres and ends | M | Done |
+| Search box in the parts catalog (`/`, Enter, Esc) | S | Done |
+| My Components: rename, delete (with Undo), export, import | S | Done |
+| A first-run walkthrough: place a drop, a track, a bell, press Play | M | Done |
+| Check that every inspector change can be undone (`?selftest`) | S | Done |
 
 ### M3. Never lose a machine, and share it (P0 — Done)
 

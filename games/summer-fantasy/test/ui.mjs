@@ -1,0 +1,423 @@
+// Browser UI self-test (?selftest).
+// Exercises every catalog part through add, click-select, drag, handle drag,
+// every inspector tab and field (including undo exactness, single-commit
+// sliders/colour pickers, and zero-commit voice preview), delete, undo, redo.
+
+import { CATALOG, PRESETS, TYPES, compile, partCenter } from '../js/scene.js';
+
+const toScreen = (view, x, y) => [(x - view.cx) * view.s + view.W / 2, (y - view.cy) * view.s + view.H / 2];
+
+function pickPoint(editor, p) {
+  const T = TYPES[p.type];
+  const hs = T && T.handles ? T.handles(p) : [];
+  const clear = (x, y) => hs.every(h => Math.hypot(h.x - x, h.y - y) > 18 / editor.app.view.s);
+  const [cx, cy] = partCenter(p);
+  if (editor.distTo(p, cx, cy) < 12 && clear(cx, cy)) return [cx, cy];
+  const o = editor.outlineOf(p);
+  for (const l of o.lines) {
+    for (const frac of [0.3, 0.7, 0.5, 0.2, 0.8]) {
+      const q = l[Math.floor((l.length - 1) * frac)];
+      if (q && clear(q[0], q[1])) return q;
+    }
+  }
+  if (o.polys.length && o.polys[0].length) {
+    const poly = o.polys[0];
+    const pc = [poly.reduce((a, q) => a + q[0], 0) / poly.length, poly.reduce((a, q) => a + q[1], 0) / poly.length];
+    if (clear(pc[0], pc[1])) return pc;
+  }
+  if (o.circles.length) return [o.circles[0][0], o.circles[0][1]];
+  return [cx, cy];
+}
+
+function outlineCenter(o) {
+  const pts = [
+    ...o.lines.flat(),
+    ...o.polys.flat(),
+    ...o.circles.map(([x, y]) => [x, y]),
+  ];
+  if (!pts.length) return null;
+  return [pts.reduce((a, q) => a + q[0], 0) / pts.length, pts.reduce((a, q) => a + q[1], 0) / pts.length];
+}
+
+export async function run(SF) {
+  const { app, view, editor } = SF;
+  const logs = [];
+  let fails = 0;
+  const ok = (cond, msg) => {
+    const line = (cond ? 'ok   ' : 'FAIL ') + msg;
+    logs.push(line);
+    console.log(line);
+    if (!cond) fails++;
+  };
+
+  // run in clean Build mode with grid off and tour hidden
+  if (app.tour) app.tour.hide();
+  const prevGrid = editor.grid;
+  editor.grid = false;
+
+  for (const type of CATALOG) {
+    try {
+      // fresh blank machine per part type
+      app.load(PRESETS.blank(), { balls: 0, warm: 0 });
+      editor.grid = false;
+
+      // 1. Add part
+      editor.add(type);
+      app.rebuild();
+      const selId = editor.sel;
+      ok(!!selId && !!editor.part(selId), `${type}: add selects part`);
+      if (!selId) continue;
+      // kits (like portal) select a group; test single-part interactions on the first part
+      if (editor.multi) editor.select(selId);
+
+      // 2. Click away, then click part anchor/point to select again
+      editor.select(null);
+      ok(!editor.sel, `${type}: deselect clears selection`);
+      const p0 = editor.part(selId);
+      const [px, py] = pickPoint(editor, p0);
+      const [psx, psy] = toScreen(view, px, py);
+      editor.down(px, py, psx, psy, false, false);
+      editor.up();
+      ok(editor.sel === selId, `${type}: click selects part again`);
+
+      // 3. Drag by (+60, +30)
+      const beforeAnchor = partCenter(editor.part(selId));
+      const beforeOut = outlineCenter(editor.outlineOf(editor.part(selId)));
+      const [dsx, dsy] = toScreen(view, px, py);
+      const [tsx, tsy] = toScreen(view, px + 60, py + 30);
+      editor.down(px, py, dsx, dsy, false, false);
+      editor.move(px + 60, py + 30, tsx, tsy, false, true);
+      editor.up();
+      app.rebuild();
+      const afterAnchor = partCenter(editor.part(selId));
+      const afterOut = outlineCenter(editor.outlineOf(editor.part(selId)));
+      const anchorMoved = Math.hypot(afterAnchor[0] - beforeAnchor[0], afterAnchor[1] - beforeAnchor[1]) > 20;
+      const outlineMoved = !!beforeOut && !!afterOut && Math.hypot(afterOut[0] - beforeOut[0], afterOut[1] - beforeOut[1]) > 20;
+      ok(anchorMoved && outlineMoved, `${type}: drag moves anchor and outline`);
+
+      // 4. Drag each handle 20 px
+      const handles = editor.handles();
+      let handleOk = true;
+      for (let hi = 0; hi < handles.length; hi++) {
+        editor.select(selId);
+        const curHs = editor.handles();
+        const h = curHs[hi];
+        if (!h) continue;
+        const snap = JSON.stringify(app.scene);
+        const hiBefore = editor.hi;
+        const [hsx, hsy] = toScreen(view, h.x, h.y);
+        const dx = h.rotate ? 30 : 20;
+        const dy = h.rotate ? 0 : 20;
+        const [nsx, nsy] = toScreen(view, h.x + dx, h.y + dy);
+        editor.down(h.x, h.y, hsx, hsy, false, false);
+        editor.move(h.x + dx, h.y + dy, nsx, nsy, false, true);
+        editor.up();
+        try {
+          compile(app.scene);
+          app.rebuild();
+        } catch (err) {
+          handleOk = false;
+          ok(false, `${type}: handle ${h.key} compile threw: ${err.message}`);
+        }
+        if (JSON.stringify(app.scene) === snap) {
+          // try opposite direction in case handle was clamped at limit
+          const [nsx2, nsy2] = toScreen(view, h.x - dx, h.y - dy);
+          editor.down(h.x, h.y, hsx, hsy, false, false);
+          editor.move(h.x - dx, h.y - dy, nsx2, nsy2, false, true);
+          editor.up();
+          try { compile(app.scene); app.rebuild(); } catch (err) { handleOk = false; }
+        }
+        if (JSON.stringify(app.scene) === snap) {
+          handleOk = false;
+          ok(false, `${type}: handle ${h.key} did not change part`);
+        }
+        while (editor.hi > hiBefore) editor.undo();
+        app.rebuild();
+      }
+      if (handles.length) ok(handleOk, `${type}: all ${handles.length} handles drag & compile`);
+
+      // 5. Inspector tabs & fields: edit + compile + undo exactness
+      editor.select(selId);
+      editor.openInspector();
+      const fieldsEl = document.getElementById('i-fields');
+      let fieldsTested = 0;
+      let tabOk = true;
+
+      // Test part name rename & undo
+      {
+        const nameInp = document.getElementById('i-name');
+        const before = JSON.stringify(app.scene);
+        const hi0 = editor.hi;
+        nameInp.value = 'Test Name';
+        nameInp.dispatchEvent(new Event('change'));
+        if (editor.hi > hi0) {
+          editor.undo();
+          if (JSON.stringify(app.scene) !== before) {
+            tabOk = false;
+            ok(false, `${type}: #i-name undo mismatch`);
+          }
+        }
+      }
+
+      for (const tab of ['physics', 'sound', 'style']) {
+        editor.tab = tab;
+        editor.renderInspector();
+        if (editor.tab !== tab) continue; // tab not present on this part
+
+        // Test voice/note preview buttons add 0 undo steps
+        for (const playBtn of fieldsEl.querySelectorAll('button[aria-label^="Play"]')) {
+          const hi0 = editor.hi;
+          playBtn.click();
+          if (editor.hi !== hi0) {
+            tabOk = false;
+            ok(false, `${type}/${tab}: voice preview added undo step`);
+          }
+        }
+
+        // Test all range sliders: min and max, single commit on change, exact undo
+        const rangeCount = fieldsEl.querySelectorAll('input[type="range"]').length;
+        for (let idx = 0; idx < rangeCount; idx++) {
+          editor.tab = tab; editor.renderInspector();
+          const rng = fieldsEl.querySelectorAll('input[type="range"]')[idx];
+          if (!rng) continue;
+          const min = +rng.min, max = +rng.max, cur = +rng.value;
+          const targets = [];
+          if (max !== cur) targets.push(max);
+          if (min !== cur) targets.push(min);
+          for (const tv of targets) {
+            editor.tab = tab; editor.renderInspector();
+            const el = fieldsEl.querySelectorAll('input[type="range"]')[idx];
+            if (!el) break;
+            const before = JSON.stringify(app.scene);
+            const hi0 = editor.hi;
+            // simulate dragging: input must NOT commit
+            el.value = String((min + max) / 2);
+            el.dispatchEvent(new Event('input'));
+            if (editor.hi !== hi0) {
+              tabOk = false;
+              ok(false, `${type}/${tab}: range[${idx}] committed on input`);
+            }
+            // release: change commits once
+            el.value = String(tv);
+            el.dispatchEvent(new Event('input'));
+            el.dispatchEvent(new Event('change'));
+            try { compile(app.scene); } catch (err) {
+              tabOk = false;
+              ok(false, `${type}/${tab}: range[${idx}]=${tv} compile threw: ${err.message}`);
+            }
+            if (editor.hi > hi0 + 1) {
+              tabOk = false;
+              ok(false, `${type}/${tab}: range[${idx}] committed more than once`);
+            }
+            if (editor.hi > hi0) {
+              editor.undo();
+              if (JSON.stringify(app.scene) !== before) {
+                tabOk = false;
+                ok(false, `${type}/${tab}: range[${idx}]=${tv} undo mismatch`);
+              }
+            }
+            fieldsTested++;
+          }
+        }
+
+        // Test all segmented buttons (.seg button)
+        const segCount = fieldsEl.querySelectorAll('.seg').length;
+        for (let sIdx = 0; sIdx < segCount; sIdx++) {
+          editor.tab = tab; editor.renderInspector();
+          const seg = fieldsEl.querySelectorAll('.seg')[sIdx];
+          if (!seg) continue;
+          const optCount = seg.querySelectorAll('button').length;
+          for (let bIdx = 0; bIdx < optCount; bIdx++) {
+            editor.tab = tab; editor.renderInspector();
+            const segNow = fieldsEl.querySelectorAll('.seg')[sIdx];
+            const btn = segNow && segNow.querySelectorAll('button')[bIdx];
+            if (!btn || btn.getAttribute('aria-pressed') === 'true') continue;
+            const before = JSON.stringify(app.scene);
+            const hi0 = editor.hi;
+            btn.click();
+            try { compile(app.scene); } catch (err) {
+              tabOk = false;
+              ok(false, `${type}/${tab}: seg[${sIdx}][${bIdx}] compile threw: ${err.message}`);
+            }
+            if (editor.hi > hi0) {
+              editor.undo();
+              if (JSON.stringify(app.scene) !== before) {
+                tabOk = false;
+                ok(false, `${type}/${tab}: seg[${sIdx}][${bIdx}] undo mismatch`);
+              }
+            }
+            fieldsTested++;
+          }
+        }
+
+        // Test all selects (voice, note)
+        const selCount = fieldsEl.querySelectorAll('select').length;
+        for (let sIdx = 0; sIdx < selCount; sIdx++) {
+          editor.tab = tab; editor.renderInspector();
+          const sel = fieldsEl.querySelectorAll('select')[sIdx];
+          if (!sel || sel.options.length < 2) continue;
+          const alt = [...sel.options].find(o => o.value !== sel.value);
+          if (!alt) continue;
+          const before = JSON.stringify(app.scene);
+          const hi0 = editor.hi;
+          sel.value = alt.value;
+          sel.dispatchEvent(new Event('change'));
+          try { compile(app.scene); } catch (err) {
+            tabOk = false;
+            ok(false, `${type}/${tab}: select[${sIdx}] compile threw: ${err.message}`);
+          }
+          if (editor.hi > hi0) {
+            editor.undo();
+            if (JSON.stringify(app.scene) !== before) {
+              tabOk = false;
+              ok(false, `${type}/${tab}: select[${sIdx}] undo mismatch`);
+            }
+          }
+          fieldsTested++;
+        }
+
+        // Test color inputs & swatches (input must NOT commit; change commits once; undo exact)
+        const colCount = fieldsEl.querySelectorAll('input[type="color"]').length;
+        for (let cIdx = 0; cIdx < colCount; cIdx++) {
+          editor.tab = tab; editor.renderInspector();
+          const inp = fieldsEl.querySelectorAll('input[type="color"]')[cIdx];
+          if (!inp) continue;
+          const before = JSON.stringify(app.scene);
+          const hi0 = editor.hi;
+          inp.value = '#112233';
+          inp.dispatchEvent(new Event('input'));
+          inp.value = '#445566';
+          inp.dispatchEvent(new Event('input'));
+          if (editor.hi !== hi0) {
+            tabOk = false;
+            ok(false, `${type}/${tab}: color[${cIdx}] committed on input`);
+          }
+          inp.dispatchEvent(new Event('change'));
+          if (editor.hi !== hi0 + 1) {
+            tabOk = false;
+            ok(false, `${type}/${tab}: color[${cIdx}] did not commit once on change`);
+          }
+          try { compile(app.scene); } catch (err) { tabOk = false; }
+          if (editor.hi > hi0) editor.undo();
+          if (JSON.stringify(app.scene) !== before) {
+            tabOk = false;
+            ok(false, `${type}/${tab}: color[${cIdx}] undo mismatch`);
+          }
+          // also test a swatch button
+          editor.tab = tab; editor.renderInspector();
+          const sw = fieldsEl.querySelectorAll('button[data-c]')[1];
+          if (sw) {
+            const b2 = JSON.stringify(app.scene);
+            const h2 = editor.hi;
+            sw.click();
+            if (editor.hi > h2) {
+              editor.undo();
+              if (JSON.stringify(app.scene) !== b2) {
+                tabOk = false;
+                ok(false, `${type}/${tab}: swatch undo mismatch`);
+              }
+            }
+          }
+          fieldsTested++;
+        }
+
+        // Test text inputs (Sign plaque)
+        const txtCount = fieldsEl.querySelectorAll('input.tinput').length;
+        for (let tIdx = 0; tIdx < txtCount; tIdx++) {
+          editor.tab = tab; editor.renderInspector();
+          const inp = fieldsEl.querySelectorAll('input.tinput')[tIdx];
+          if (!inp) continue;
+          const before = JSON.stringify(app.scene);
+          const hi0 = editor.hi;
+          inp.value = 'Rhoads Test';
+          inp.dispatchEvent(new Event('input'));
+          if (editor.hi !== hi0) {
+            tabOk = false;
+            ok(false, `${type}/${tab}: textinput committed on input`);
+          }
+          inp.dispatchEvent(new Event('change'));
+          try { compile(app.scene); } catch (err) { tabOk = false; }
+          if (editor.hi > hi0) {
+            editor.undo();
+            if (JSON.stringify(app.scene) !== before) {
+              tabOk = false;
+              ok(false, `${type}/${tab}: textinput undo mismatch`);
+            }
+          }
+          fieldsTested++;
+        }
+
+        // Test action buttons (.field.buttons button)
+        const btnCount = fieldsEl.querySelectorAll('.field.buttons button').length;
+        for (let bIdx = 0; bIdx < btnCount; bIdx++) {
+          editor.tab = tab; editor.renderInspector();
+          const btn = fieldsEl.querySelectorAll('.field.buttons button')[bIdx];
+          if (!btn) continue;
+          const before = JSON.stringify(app.scene);
+          const hi0 = editor.hi;
+          btn.click();
+          try { compile(app.scene); } catch (err) {
+            tabOk = false;
+            ok(false, `${type}/${tab}: button[${bIdx}] compile threw: ${err.message}`);
+          }
+          if (editor.hi > hi0) {
+            editor.undo();
+            if (JSON.stringify(app.scene) !== before) {
+              tabOk = false;
+              ok(false, `${type}/${tab}: button[${bIdx}] undo mismatch`);
+            }
+          }
+          fieldsTested++;
+        }
+      }
+      ok(tabOk, `${type}: inspector tabs & undo (${fieldsTested} field checks)`);
+
+      // 6. Delete -> Undo -> Redo
+      editor.select(selId);
+      const beforeDel = JSON.stringify(app.scene);
+      editor.remove();
+      app.rebuild();
+      ok(!app.scene.parts.some(q => q.id === selId), `${type}: delete removes part`);
+      editor.undo();
+      app.rebuild();
+      ok(JSON.stringify(app.scene) === beforeDel, `${type}: undo restores exact JSON after delete`);
+      editor.redo();
+      app.rebuild();
+      ok(!app.scene.parts.some(q => q.id === selId), `${type}: redo removes part again`);
+    } catch (err) {
+      ok(false, `${type}: uncaught error: ${err && err.stack ? err.stack : err}`);
+    }
+  }
+
+  // Test copy/paste across machines via editor.copy() & editor.paste()
+  try {
+    app.load(PRESETS.blank(), { balls: 0, warm: 0 });
+    editor.add('bell'); app.rebuild();
+    editor.copy();
+    app.load(PRESETS.blank(), { balls: 0, warm: 0 });
+    const pasted = editor.paste([500, 400]);
+    app.rebuild();
+    ok(pasted && pasted.length === 1 && app.scene.parts.length === 1 && app.scene.parts[0].type === 'bell',
+      'clipboard: copy in one machine and paste in a fresh blank machine works');
+  } catch (err) {
+    ok(false, `clipboard test threw: ${err && err.message ? err.message : err}`);
+  }
+
+  editor.grid = prevGrid;
+  app.load(PRESETS.blank(), { balls: 0, warm: 0 });
+  const verdict = fails === 0 ? 'UI PASS' : 'UI FAIL';
+  const summary = `${verdict} (${logs.length - fails}/${logs.length} checks)`;
+  console.log(`\n${summary}`);
+  document.title = verdict;
+  const failLines = logs.filter(l => l.startsWith('FAIL '));
+  let pre = document.getElementById('selftest-out');
+  if (!pre) {
+    pre = document.createElement('pre');
+    pre.id = 'selftest-out';
+    pre.style.cssText = 'position:fixed;top:4.5rem;left:.8rem;z-index:50;max-width:42rem;max-height:70vh;overflow:auto;padding:.75rem 1rem;border-radius:12px;font:600 12px/1.45 ui-monospace,monospace;background:#1c1c1e;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.22)';
+    document.body.appendChild(pre);
+  }
+  pre.textContent = failLines.length ? `${summary}\n${failLines.join('\n')}` : summary;
+  window.__UI_TEST__ = { verdict, fails, total: logs.length, logs };
+  return { verdict, fails, total: logs.length, logs };
+}
