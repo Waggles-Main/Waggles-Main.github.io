@@ -66,6 +66,12 @@ function lighten(hex, k) {
   const n = parseInt(m[1], 16), f = c => Math.round(c + (255 - c) * k);
   return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
 }
+// a dark colour wants light writing on it
+function dark(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return false;
+  const n = parseInt(m[1], 16);
+  return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) < 120;
+}
 function rgba(hex, a) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return hex;
   const n = parseInt(m[1], 16);
@@ -334,7 +340,7 @@ export class StudioRenderer {
       const col = PORTAL_COLS[((e.channel || 1) - 1) % PORTAL_COLS.length];
       this.shake['pt:' + e.from] = 1;
       this.shake['pt:' + e.to] = 1;
-      this.ripple(e.x, e.y, 18, col, 0.45);
+      this.ripple(e.x ?? e.x1, e.y ?? e.y1, 18, col, 0.45);
       if (e.x2 != null) this.ripple(e.x2, e.y2, 22, col, 0.55);
     } else if (e.type === 'hit') {
       if (e.mat === 'bell' || e.mat === 'chime') {
@@ -670,17 +676,18 @@ export class StudioRenderer {
     for (const g of list) {
       if (g.kind === 'plaque') {
         const w = g.w || 150, h = g.h || 46;
+        const fill = this.tint(g.id, '#e7cfa0');
         roundRect(ctx, g.x - w / 2, g.y - h / 2, w, h, 6);
-        ctx.fillStyle = '#e7cfa0'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
+        ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
         roundRect(ctx, g.x - w / 2 + 4, g.y - h / 2 + 4, w - 8, h - 8, 4);
         ctx.strokeStyle = 'rgba(28,28,30,0.3)'; ctx.lineWidth = 1; ctx.stroke();
         for (const [rx, ry] of [[-w / 2 + 9, -h / 2 + 9], [w / 2 - 9, -h / 2 + 9], [-w / 2 + 9, h / 2 - 9], [w / 2 - 9, h / 2 - 9]]) {
           dot(ctx, g.x + rx, g.y + ry, 2, '#b89444', INK, 0.8);
         }
-        label(ctx, g.text || 'Kinetic', g.x, g.y + 0.5, Math.min(18, Math.max(11, h * 0.36)), '#2e2412');
+        label(ctx, g.text || 'Kinetic', g.x, g.y + 0.5, Math.min(18, Math.max(11, h * 0.36)), dark(fill) ? '#ffffff' : '#2e2412');
       } else if (g.kind === 'wheel') {
         const r = g.r || 52, n = g.spokes || 12, ang = t * (g.speed ?? 1.4);
-        const col = g.color === 'orange' ? P.orange : g.color === 'lever' ? P.lever : g.color === 'slate' ? '#6b7280' : P.teal;
+        const col = this.tint(g.id, g.color === 'orange' ? P.orange : g.color === 'lever' ? P.lever : g.color === 'slate' ? '#6b7280' : P.teal);
         for (const sg of [1, -1]) {
           ctx.save(); ctx.translate(g.x, g.y); ctx.rotate(sg * ang);
           ctx.beginPath(); ctx.arc(0, 0, sg > 0 ? r : r * 0.72, 0, TAU);

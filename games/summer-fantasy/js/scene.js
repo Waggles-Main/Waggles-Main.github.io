@@ -1707,6 +1707,8 @@ export const TYPES = {
     blurb: 'A nameplate or label for your machine.',
     create: (x, y) => ({ x, y, w: 150, h: 46, text: 'Kinetic' }),
     move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
+    handles: p => [{ key: 'br', x: r1(p.x + (p.w || 150) / 2), y: r1(p.y + (p.h || 46) / 2) }],
+    drag(p, key, x, y) { p.w = Math.round(clamp(Math.abs(x - p.x) * 2, 70, 360)); p.h = Math.round(clamp(Math.abs(y - p.y) * 2, 28, 120)); return `${p.w} × ${p.h} px`; },
     compile(p, out) { out.deco.decos.push({ kind: 'plaque', id: p.id, x: p.x, y: p.y, w: p.w || 150, h: p.h || 46, text: p.text || 'Kinetic' }); },
     ends: () => [],
     fields: G('Sign',
@@ -1721,6 +1723,8 @@ export const TYPES = {
     blurb: 'A spinning optical wheel inspired by George Rhoads’ sculptures. Purely visual.',
     create: (x, y) => ({ x, y, r: 52, spokes: 12, speed: 1.4, color: 'teal' }),
     move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
+    handles: p => [{ key: 'rim', x: r1(p.x + (p.r || 52)), y: r1(p.y) }],
+    drag(p, key, x, y) { p.r = Math.round(clamp(Math.hypot(x - p.x, y - p.y), 20, 160)); return `radius ${p.r} px`; },
     compile(p, out) { out.deco.decos.push({ kind: 'wheel', id: p.id, x: p.x, y: p.y, r: p.r || 52, spokes: p.spokes || 12, speed: p.speed ?? 1.4, color: p.color || 'teal' }); },
     ends: () => [],
     fields: G('Wheel',
@@ -1772,6 +1776,7 @@ function builder() {
     own: {}, pickup: null, rotorById: {},
   };
   const own = p => out.own[p.id] || (out.own[p.id] = { rails: [], rotors: [], helices: [], funnels: [], solids: [], portals: [], lift: false, spawns: [], balls: [] });
+  out.ownOf = own;
   out.rail = (p, def, dflt) => { const r = { id: p.id, ...def }; Object.defineProperty(r, '_dflt', { value: dflt }); out.rails.push(r); own(p).rails.push(r.id); };
   out.rotor = (p, d) => {
     // glued to another moving part: it rides on that one, pinned or stuck
@@ -1888,8 +1893,13 @@ const DROP_SOUND = G('Voice',
   { label: 'Plays', kind: 'note', tab: 'sound', notes: VOICE_NOTES, get: p => voiceOf(p).note ?? 72, set: (p, v) => setVoice(p, { note: +v }), when: p => PITCHED.has(voiceOf(p).name) },
   range('Volume', p => voiceOf(p).vol ?? 1, (p, v) => setVoice(p, { vol: v === 1 ? undefined : v }), 0, 2, 0.05, '×', { tab: 'sound', when: p => !!voiceOf(p).name }),
 );
+// a decoration has no sound, but takes any colour
+const DECO_STYLE = G('Look',
+  { label: 'Custom colour', kind: 'color', tab: 'style', get: p => (p.fx && p.fx.color) || null, set: (p, v) => setFx(p, { color: v || undefined }), hint: 'any colour; Default goes back to the one picked above' },
+);
 for (const [t, T] of Object.entries(TYPES)) {
-  if (['frame', 'plate', 'gate', 'lift'].includes(t) || t.startsWith('deco_')) continue;
+  if (t.startsWith('deco_')) { T.fields = [...(T.fields || []), ...DECO_STYLE]; continue; }
+  if (['frame', 'plate', 'gate', 'lift'].includes(t)) continue;
   if (t === 'ball') { T.fields = [...(T.fields || []), ...BALL_STYLE]; continue; }
   if (t === 'drop') { T.fields = [...(T.fields || []), ...DROP_SOUND, ...BALL_STYLE]; continue; }
   T.fields = [...(T.fields || []), ...SOUND_FIELDS, ...STYLE_FIELDS];
@@ -1943,8 +1953,10 @@ export function compile(scene) {
   lastScene = scene;
   const out = builder();
   // hosts first, so whatever is mounted or glued on them has a body to join:
-  // the frame's parts, then what rides on those, then what rides on that
-  for (const p of byDepth(parts)) { const T = TYPES[p.type]; if (T && T.compile) T.compile(p, out); }
+  // the frame's parts, then what rides on those, then what rides on that.
+  // Every part gets an entry, even one that only draws (a decoration), so
+  // the editor can find it and pick it
+  for (const p of byDepth(parts)) { const T = TYPES[p.type]; out.ownOf(p); if (T && T.compile) T.compile(p, out); }
   // with real physics every moving part meets the others and whatever solid
   // it swings into; tuned, only the newer bodies do, so Summer Fantasy runs
   // exactly as built

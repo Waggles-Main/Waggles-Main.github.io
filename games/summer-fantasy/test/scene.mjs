@@ -937,6 +937,18 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   ok(sp && Bv.s.parts.some(q => q.type === 'drop' && q.id === eventPart(sp, Cv.owner)), 'a ball let go says which drop let it go, so the drop can tick like a metronome');
 }
 
+// ---- 34. decorations can be picked: every part, even one that only draws, is in the compiled machine
+{
+  const t = { v: 1, name: 't', origin: 'blank', parts: [], balls: 0, minBalls: 0 };
+  const ds = ['deco_plate', 'deco_plaque', 'deco_wheel'].map((k, i) => newPart(t, k, 300 + 200 * i, 300));
+  const C3 = compile(t);
+  ok(ds.every(p => C3.own[p.id]), 'a plate, a sign and a wheel each have an entry the editor picks them by');
+  ok(ds.every(p => TYPES[p.type].handles(p).length && TYPES[p.type].fields.some(f => f.kind === 'color')), 'each one has a drag handle to size it and a colour picker');
+  const [, sign, wheel] = ds, h = TYPES.deco_plaque.handles(sign)[0], hw = TYPES.deco_wheel.handles(wheel)[0];
+  TYPES.deco_plaque.drag(sign, h.key, sign.x + 100, sign.y + 30); TYPES.deco_wheel.drag(wheel, hw.key, wheel.x + 80, wheel.y);
+  ok(sign.w === 200 && sign.h === 60 && wheel.r === 80, 'dragging the handles resizes the sign (200 × 60) and the wheel (radius 80)');
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nPASS');
 process.exit(fails ? 1 : 0);
 
