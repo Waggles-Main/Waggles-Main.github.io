@@ -26,17 +26,16 @@ gate, not new work: its checklist is at the bottom of this page.
 4. A brief is too big for one sitting? Each task in it is numbered and stands on
    its own. Hand over "M2, tasks 1 to 3" and it works.
 
-## Decisions still open (ROADMAP §6)
+## Decisions confirmed (ROADMAP §6)
 
-Each brief is written assuming the recommended answer. If the answer changes,
-edit the line in the brief marked **Assumes** before handing it off.
+All five decisions were confirmed on 2026-12-19:
 
-| Decision | Assumed | Affects |
+| Decision | Confirmed | Affects |
 |---|---|---|
-| Phones in v1? | No, after v1 | all: desktop only, but never break touch |
-| Share links: URL only, or a server? | URL only | M3 task 2 |
+| Phones in v1? | No, desktop first (never break touch) | all |
+| Share links: URL only, or a server? | URL hash only (`#m=`), no server | M3 task 2 |
 | Retire Tuned physics for new builds? | Yes, Summer Fantasy only | M1 task 3 |
-| Ball materials in v1? | Yes, after music | M6 task 1 |
+| Ball materials in v1? | Yes, after music — editable per ball emitter primitive (Drop, chain lift, placed ball) | M6 task 1 |
 | Order of M2, M3, M4 | M3 first, then M2, then M4 | the table above |
 
 ## M7: the v1 gate

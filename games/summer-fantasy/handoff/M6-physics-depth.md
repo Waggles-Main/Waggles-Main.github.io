@@ -64,13 +64,18 @@ and rubber. Each has a mass, a bounce multiplier, a grip and a sound:
 
 Today the engine treats every ball's mass as 1 (look at `resolve` and at
 `torqueAt` in scene.js), so the mass has to reach every place a ball pushes
-a body. Drops and placed balls get a "Ball material" setting. Ball-on-ball
-clicks and rolling sounds in `js/audio.js` change with the material.
-Summer Fantasy stays steel.
+a body. Every ball emitter primitive (`Source`: Drops, placed balls, and
+chain lifts) gets an editable **Ball type / material** setting in its
+inspector (`steel`, `glass`, `nylon`, `rubber`, defaulting to `steel`) so
+builders can choose what type of balls each emitter spawns or carries.
+Ball-on-ball clicks and rolling sounds in `js/audio.js` change with the
+material. Summer Fantasy stays steel.
 
-**Done when.** A rubber ball dropped on a pad bounces visibly higher than a
-steel one, a nylon ball tips a seesaw less, and the stress strikes match the
-baseline exactly (no steel behaviour changed).
+**Done when.** Every ball emitter primitive lets you pick its ball material
+in the inspector and spawns/uses that material cleanly. A rubber ball dropped
+on a pad bounces visibly higher than a steel one, a nylon ball tips a seesaw
+less, and the stress strikes match the baseline exactly (no steel behaviour
+changed).
 
 ### 2. Sensor · M
 
