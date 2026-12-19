@@ -9,7 +9,12 @@
 
 import { World, DT, G, BALL_R } from '../js/engine.js';
 import { makeLayout } from '../js/layout.js';
-import { compile, fromLayout, PRESETS, CATALOG, newPart, newKit, movePart, flipPart, duplicatePart, canFlip, TYPES, deserialize, leverCheck, tipperCheck, isReal, rotorAt, strikeHead, migrate, remount } from '../js/scene.js';
+import {
+  compile, fromLayout, PRESETS, CATALOG, CORE_COMPONENTS,
+  newPart, newKit, movePart, flipPart, duplicatePart, canFlip, TYPES, deserialize,
+  leverCheck, isReal, rotorAt, strikeHead, migrate, remount,
+  mountSockets, packComponent, instantiateComponent, flipTrackSide, isTrackSideFlipped,
+} from '../js/scene.js';
 
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
@@ -55,6 +60,10 @@ function run(layout, secs, n, seed = 7) {
 
 // ---- 2. a machine made of every catalog part
 const s = PRESETS.blank();
+ok(s.parts.length === 0, 'blank preset starts with empty parts list');
+newPart(s, 'drop', 300, 200);
+const seedTrack = newPart(s, 'track', 460, 330);
+seedTrack.pts = [[250, 290], [460, 320], [680, 350]];
 let x = 300;
 const placed = {};
 for (const type of CATALOG) {
@@ -205,7 +214,7 @@ function drop(scene, x, y, secs = 3) {
   ok(bad === 0, 'and the machine still runs');
 }
 
-// ---- 12. levers: arm lengths and weights, and what they strike
+// ---- 12. levers: parametric single-pivot arm lengths and weights, and what they strike
 {
   const sf = PRESETS.summer();
   for (const id of ['LBT', 'CHM', 'LBB']) {
@@ -213,17 +222,16 @@ function drop(scene, x, y, secs = 3) {
     ok(c.tone === 'ok', `${id} as built strikes: ${c.text}`);
   }
   const t = { v: 1, parts: [] };
-  const [l, b] = newKit(t, 'belllever', 500, 500);
-  ok(l.type === 'lever' && b.type === 'bell', 'the bell-and-lever kit places a lever and a bell');
+  const [l, b] = instantiateComponent(t, CORE_COMPONENTS.find(c => c.id === 'core_striker_bell'), 500, 500);
+  ok(l.type === 'lever' && b.type === 'bell', 'the Striker + Bell core component places a lever and a bell');
   ok(leverCheck(l, t).tone === 'ok', `and the lever strikes it: "${leverCheck(l, t).text}"`);
-  const F = Object.fromEntries(TYPES.lever.fields.map(f => [f.label, f]));
   const was = strikeHead(rotorAt(l));
-  F['Striker arm'].set(l, F['Striker arm'].get(l) * 1.4);
+  l.arms[1].len *= 1.45;
   const now = strikeHead(rotorAt(l));
   ok(Math.hypot(now.x - was.x, now.y - was.y) > 10, 'a longer striker arm moves where the striker lands');
   ok(leverCheck(l, t).tone === 'warn', `and then it strikes nothing: "${leverCheck(l, t).text}"`);
-  F['Striker arm'].set(l, F['Striker arm'].get(l) / 1.4);
-  F['Striker weight'].set(l, 3);
+  l.arms[1].len /= 1.45;
+  l.arms[1].weight = 3;
   ok(leverCheck(l, t).tone === 'bad', `a striker three times as heavy: "${leverCheck(l, t).text}"`);
 }
 
@@ -292,14 +300,20 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   ok(Math.abs(r.w.rotors[0].theta) > 0.5 && clicks > 0, `spinner turns (${r.w.rotors[0].theta.toFixed(1)} rad) and clicks ${clicks} times`);
 }
 
-// ---- 17. basket lever: tips under a ball, empties, knocks the block coming back
+// ---- 17. parametric cup lever: tips under a ball, empties, swings back to strike
 {
-  const r = runParts(t => { newPart(t, 'tipper', 500, 500); newPart(t, 'ball', 610, 400); newPart(t, 'drop', 2000, 100).every = 9; }, 1.5);
+  const r = runParts(t => {
+    const l = newPart(t, 'lever', 500, 500);
+    l.arms = [
+      { angle: 16, len: 100, end: 'cup', weight: 0.25, r: 10, solid: true },
+      { angle: -135, len: 80, end: 'striker', weight: 0.35, r: 10, solid: true },
+      { angle: 180, len: 55, end: 'weight', weight: 0.75, r: 10, solid: false },
+    ];
+    newPart(t, 'ball', 595, 420); newPart(t, 'drop', 2000, 100).every = 9;
+  }, 1.8);
   const lim = r.ev.filter(e => e.type === 'limit');
   const tip = lim.find(e => e.side === 'max'), knock = lim.find(e => e.side === 'min' && tip && e.t > tip.t);
-  ok(tip && knock && r.w.rotors[0].theta < -0.25, `basket lever tips (${tip && tip.t.toFixed(2)} s), knocks the block (${knock && knock.t.toFixed(2)} s) and rests`);
-  const p = { x: 0, y: 0, dir: 1, arm: 110, back: 60, cw: 2.5, rest: 18, tip: 30 };
-  ok(tipperCheck(p).tone === 'bad', `too much counterweight says so: "${tipperCheck(p).text}"`);
+  ok(tip && knock && r.w.rotors[0].theta < -0.2, `cup lever tips (${tip && tip.t.toFixed(2)} s), swings back (${knock && knock.t.toFixed(2)} s) and rests`);
 }
 
 // ---- 18. dumper: holds n-1 balls, pours on the nth, swings back
@@ -323,15 +337,34 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   }
 }
 
-// ---- 19. U-rocker: a ball rocks across the gap, then drops through it
+// ---- 19. rebuilt spiral: no stall at top, no phantom side pull, outer wall bounce in real physics
 {
-  let through = null;
-  const r = runParts(t => { newPart(t, 'rocker', 500, 450); newPart(t, 'ball', 335, 400); newPart(t, 'drop', 2000, 100).every = 99; }, 10, 0, 3, w => {
+  let enterSpeed = 0;
+  const r = runParts(t => {
+    newPart(t, 'spiral', 500, 500);
+    newPart(t, 'ball', 502, 320);
+    newPart(t, 'drop', 2000, 100).every = 99;
+  }, 2.5, 0, 3, w => {
     const b = w.balls[0];
-    if (through == null && b.state === 'free' && Math.abs(b.x - 500) < 25 && b.y > 515) through = w.time;
+    if (b && b.state === 'helix' && !enterSpeed) enterSpeed = b.hv;
   });
-  const crossings = r.ev.filter(e => e.type === 'land' && e.rail && e.rail.startsWith('UR1') && (through == null || e.t < through)).length;
-  ok(crossings >= 3 && through != null, `U-rocker: ${crossings} crossings, then it drops through the gap at ${through && through.toFixed(1)} s`);
+  ok(enterSpeed >= 120 && r.ev.some(e => e.type === 'exit'), `rebuilt spiral enters at speed (${enterSpeed.toFixed(0)} px/s) without pausing and exits`);
+  // ball dropped outside to the right should not get vacuum-sucked sideways through air
+  let sideMin = 1e9;
+  const side = runParts(t => {
+    const sp = newPart(t, 'spiral', 500, 500);
+    newPart(t, 'ball', 500 + sp.coil.coilR + 28, 350);
+    newPart(t, 'drop', 2000, 100).every = 99;
+  }, 1.2, 0, 3, w => { const b = w.balls[0]; if (b && b.state === 'helix') sideMin = b.x; });
+  ok(!side.ev.some(e => e.type === 'catch') && sideMin === 1e9, 'ball outside spiral opening is not sucked sideways into it');
+  // grazing outer wall bounces off in Real mode
+  let wallBounce = false;
+  runParts(t => {
+    const sp = newPart(t, 'spiral', 500, 500);
+    newPart(t, 'ball', 500 + sp.coil.coilR + sp.coil.R + 12, 460);
+    newPart(t, 'drop', 2000, 100).every = 99;
+  }, 0.6, 0, 3, w => { const b = w.balls[0]; if (w.time < 0.01 && b) b.vx = -200; if (b && b.vx > 20) wallBounce = true; });
+  ok(wallBounce, 'spiral outer guide walls deflect incoming balls in real physics');
 }
 
 // ---- 20. a ball that hits a bell or the chime tube rings it
@@ -361,11 +394,11 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
 {
   const t = PRESETS.blank();
   let bad = 0;
-  for (const type of ['tbranch', 'seesaw', 'spinner', 'tipper', 'dumper', 'rocker', 'lever', 'hammer', 'bell', 'chime', 'drum', 'cymbal', 'string', 'wood', 'flipper', 'bumper', 'band']) {
+  for (const type of ['tbranch', 'seesaw', 'spinner', 'dumper', 'lever', 'bell', 'chime', 'pad', 'string', 'flipper', 'band', 'portal', 'deco_plate', 'deco_plaque', 'deco_wheel']) {
     const p = newPart(t, type, 600, 400);
     try { movePart(p, 40, -20); if (canFlip(p)) flipPart(p); duplicatePart(t, p); compile(t); } catch (e) { bad++; console.log('  ', type, e.message); }
   }
-  ok(bad === 0, 'new parts move, flip and copy');
+  ok(bad === 0, 'all parts move, flip and copy');
 }
 
 // ---- 23. moving parts meet the things they swing into
@@ -374,7 +407,7 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   let most = 0;
   const r = runParts(t => {
     const s = newPart(t, 'seesaw', 135, 232); Object.assign(s, { L: 277, off: -96, tilt: 30, cw: 0, start: 'left' });
-    const w = newPart(t, 'wood', 350, 330); w.tilt = 17;
+    const w = newPart(t, 'pad', 350, 309); w.style = 'wood'; w.tilt = 17;
     newPart(t, 'drop', 3000, 100).every = 99;
   }, 2, 0, 3, w => { most = Math.max(most, w.rotors[0].theta); });
   const by = r.ev.filter(e => e.type === 'hit' && e.mat === 'wood' && e.by === 'SS1');
@@ -389,11 +422,11 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   ok(r.nan + r2.nan === 0, 'no lost numbers');
 }
 
-// ---- 24. drums, strings, cymbals
+// ---- 24. drums, strings, cymbals (via unified pad & string)
 {
   const bounce = ten => {
     let top = 1e9, up = false;
-    runParts(t => { const d = newPart(t, 'drum', 500, 600); d.tension = ten; newPart(t, 'ball', 500, 300); newPart(t, 'drop', 3000, 100).every = 99; }, 1.4, 0, 3, w => {
+    runParts(t => { const d = newPart(t, 'pad', 500, 600); d.style = 'drum'; d.tension = ten; newPart(t, 'ball', 500, 300); newPart(t, 'drop', 3000, 100).every = 99; }, 1.4, 0, 3, w => {
       const b = w.balls[0]; if (!b) return; if (b.vy < 0) up = true; if (up) top = Math.min(top, b.y);
     });
     return 600 - 15.5 - top;
@@ -409,9 +442,9 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   };
   const slack = give(0.1), tight = give(1);
   ok(slack.deep > tight.deep * 2 && slack.deep > 25, `a slack string gives under a ball like a trampoline (${slack.deep.toFixed(0)} px, tight ${tight.deep.toFixed(0)} px)`);
-  ok(!slack.below && !tight.below && slack.hits > 1, `the ball never goes through, and each bounce plucks it (${slack.hits} plucks)`);
+  ok(!slack.below && !tight.below && slack.hits > 1, `solid string: the ball bounces instead of passing through (${slack.hits} plucks)`);
   let swing = 0;
-  const c = runParts(t => { newPart(t, 'cymbal', 500, 500); newPart(t, 'ball', 470, 300); newPart(t, 'drop', 3000, 100).every = 99; }, 3, 0, 3, w => { swing = Math.max(swing, Math.abs(w.rotors[0].theta)); });
+  const c = runParts(t => { const cy = newPart(t, 'pad', 500, 500); cy.style = 'cymbal'; cy.w = 110; newPart(t, 'ball', 470, 300); newPart(t, 'drop', 3000, 100).every = 99; }, 3, 0, 3, w => { swing = Math.max(swing, Math.abs(w.rotors[0].theta)); });
   ok(c.ev.some(e => e.type === 'hit' && e.mat === 'cymbal') && swing > 0.05 && swing < 0.45, `a ball crashes the cymbal, which rocks ${(swing * 180 / Math.PI).toFixed(0)}° on its spring`);
 }
 
@@ -442,24 +475,28 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   ok(Math.abs(p.x - 600) < 1 && Math.abs(p.y - 500) < 1 && !p.on, 'and back on the frame it is where it was');
 }
 
-// ---- 26. older saved machines: a bell lever is split into a lever and a bell
+// ---- 26. older saved machines: a bell lever is split and removed types migrate cleanly
 {
-  const sf = fromLayout(makeLayout());
-  const old = { v: 1, name: 'old', origin: 'blank', parts: [] };
-  // rebuild an old-style bell part from the original layout
   const raw = makeLayout().rotors.find(r => r.id === 'LBB');
-  old.parts.push({ id: 'B1', type: 'bell', rotor: JSON.parse(JSON.stringify(raw)) });
+  const old = {
+    v: 1, name: 'old', origin: 'blank',
+    parts: [
+      { id: 'B1', type: 'bell', rotor: JSON.parse(JSON.stringify(raw)) },
+      { id: 'BM1', type: 'bumper', x: 100, y: 100, r: 22 },
+      { id: 'DR1', type: 'drum', x: 200, y: 200, w: 80 },
+      { id: 'TP1', type: 'tipper', x: 300, y: 300, W: 60 },
+      { id: 'RK1', type: 'rocker', x: 400, y: 400, W: 130, gap: 30, H: 45 },
+    ],
+  };
   const s = deserialize(JSON.stringify(old));
-  const types = s.parts.map(p => p.type).sort().join(',');
-  ok(types === 'bell,lever', `an old bell part opens as a lever and a bell (${types})`);
-  const lv = s.parts.find(p => p.type === 'lever');
-  ok(leverCheck(lv, s).tone === 'ok', `and the lever still strikes it: "${leverCheck(lv, s).text}"`);
-  void sf;
+  const types = s.parts.map(p => p.type);
+  ok(types.includes('bell') && types.includes('lever') && types.includes('pad') && types.includes('track'), 'legacy bell, bumper, drum, tipper, and rocker migrate cleanly');
+  const lv = s.parts.find(p => p.id === 'B1');
+  ok(leverCheck(lv, s).tone === 'ok', `and the migrated lever still strikes its bell: "${leverCheck(lv, s).text}"`);
 }
 
 // ---- 27. flippers and bumpers
 {
-  // a key flipper: the key goes down as a ball lands on it; a stronger coil throws it higher
   const flick = str => {
     let top = 1e9, pressed = -1, k = 0, upIn = null;
     const r = runParts(t => { const f = newPart(t, 'flipper', 500, 600); f.strength = str; newPart(t, 'ball', 545, 500); newPart(t, 'drop', 3000, 100).every = 99; }, 1.6, 0, 3, w => {
@@ -474,24 +511,21 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   const weak = flick(0.4), strong = flick(1.2);
   ok(strong.rise > weak.rise + 150 && strong.rise > 300, `a key flipper bats the ball: ${weak.rise.toFixed(0)} px at 0.4×, ${strong.rise.toFixed(0)} px at 1.2×`);
   ok(strong.upIn < 0.06 && strong.flips === 2, `it snaps up in ${(strong.upIn * 1000).toFixed(0)} ms and falls back when the key comes up`);
-  // fired by the ball landing on it
   let top = 1e9;
   const r = runParts(t => { const f = newPart(t, 'flipper', 500, 600); f.mode = 'ball'; newPart(t, 'ball', 540, 400); newPart(t, 'drop', 3000, 100).every = 99; }, 1.5, 0, 3, w => {
     const b = w.balls.find(o => o.part === 'BL1'); if (b && w.time > 0.25 && b.x < 2000) top = Math.min(top, b.y);
   });
   ok(r.ev.some(e => e.type === 'flip' && e.up) && 600 - top > 120, `a ball landing on a self-firing flipper is thrown back up ${(600 - top).toFixed(0)} px`);
-  // a timer flipper with nothing on it goes up and comes back down on its own
   let lo = 9, hi = -9;
   runParts(t => { const f = newPart(t, 'flipper', 500, 600); f.mode = 'timer'; f.every = 1; newPart(t, 'drop', 3000, 100).every = 99; }, 2.5, 0, 3, w => { const R = w.rotors[0]; lo = Math.min(lo, R.theta); hi = Math.max(hi, R.theta); });
   ok(lo < -0.4 && hi > 0.4, `a timer flipper flips and falls back (${(lo * 180 / Math.PI).toFixed(0)}° to ${(hi * 180 / Math.PI).toFixed(0)}°)`);
-  // a right flipper is the mirror image
   const t2 = { v: 1, parts: [] }, fr = newPart(t2, 'flipper', 500, 600); flipPart(fr);
   const d = compile(t2).rotors[0];
   ok(fr.side === 'right' && d.flip.dir === 1 && d.vis.flipper.tip[0] < 500, 'flipped, it becomes a right flipper on the / key');
-  // bumpers: the ball leaves faster with kick than without
+  // unified bell in bumper style: the ball leaves faster with kick than without
   const bump = kick => {
     let vin = 0, vout = 0, ph = 0;
-    runParts(t => { const b = newPart(t, 'bumper', 500, 600); b.kick = kick; newPart(t, 'ball', 512, 400); newPart(t, 'drop', 3000, 100).every = 99; }, 0.8, 0, 3, w => {
+    runParts(t => { const b = newPart(t, 'bell', 500, 600); b.style = 'bumper'; b.r = 24; b.kick = kick; newPart(t, 'ball', 512, 400); newPart(t, 'drop', 3000, 100).every = 99; }, 0.8, 0, 3, w => {
       const b = w.balls.find(o => o.part === 'BL1'); if (!b) return;
       const dd = Math.hypot(b.x - 500, b.y - 600), v = Math.hypot(b.vx, b.vy);
       if (ph === 0 && dd < 41) { vin = v; ph = 1; } else if (ph === 1 && dd > 45) { vout = v; ph = 2; }
@@ -500,7 +534,6 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   };
   const plain = bump(0), kicked = bump(600);
   ok(plain.vout < plain.vin && kicked.vout > plain.vout + 400, `a bumper's kick throws the ball off harder (${plain.vout.toFixed(0)} px/s plain, ${kicked.vout.toFixed(0)} with kick, from ${plain.vin.toFixed(0)})`);
-  // the band bumper gives, and snaps back harder with kick
   const band = kick => {
     let vout = 0, ph = 0, deep = 0;
     runParts(t => { const b = newPart(t, 'band', 500, 600); b.pts = [[440, 600], [560, 600]]; b.kick = kick; newPart(t, 'ball', 500, 400); newPart(t, 'drop', 3000, 100).every = 99; }, 0.8, 0, 3, w => {
@@ -612,5 +645,163 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   }
 }
 
+// ---- 29. guitar string pass-through play: ball crosses through and plucks without bouncing back
+{
+  let lowest = 0;
+  const r = runParts(t => {
+    const str = newPart(t, 'string', 500, 500);
+    str.pass = true; str.note = 64;
+    newPart(t, 'ball', 500, 400);
+    newPart(t, 'drop', 3000, 100).every = 99;
+  }, 1.5, 0, 3, w => { const b = w.balls[0]; if (b && b.x < 1000) lowest = Math.max(lowest, b.y); });
+  const plucks = r.ev.filter(e => e.type === 'hit' && e.mat === 'string' && e.note === 64).length;
+  ok(plucks === 1 && lowest > 620, `pass-through string: ball passes right through (y=${lowest.toFixed(0)}) and plucks once`);
+  // also verify a ball rolling on a track plucks a pass-through string crossing the track
+  const rRail = runParts(t => {
+    const tr = newPart(t, 'track', 0, 0); tr.pts = [[300, 400], [700, 440]];
+    const str = newPart(t, 'string', 500, 420); str.pts = [[500, 360], [500, 480]]; str.pass = true; str.note = 67;
+    newPart(t, 'ball', 330, 390);
+    newPart(t, 'drop', 3000, 100).every = 99;
+    return [tr];
+  }, 1.5);
+  ok(rRail.ev.some(e => e.type === 'hit' && e.mat === 'string' && e.note === 67) && (rRail.w.stats.routes['off:' + rRail.parts[0].id] || 0) > 0, 'pass-through string across a track strums as a rolling ball passes');
+}
+
+// ---- 30. portals: free & rail balls teleport cleanly between paired channels
+{
+  let rx = 0, ry = 0, rvx = 0;
+  const r = runParts(t => {
+    const [a, b] = newKit(t, 'portal', 500, 450);
+    a.x = 400; a.y = 450; a.role = 'in';
+    b.x = 800; b.y = 300; b.role = 'out'; b.angle = 0; b.boost = 1.4;
+    newPart(t, 'ball', 400, 350);
+    newPart(t, 'drop', 3000, 100).every = 99;
+  }, 0.8, 0, 3, w => {
+    const ball = w.balls[0];
+    if (ball && ball.x > 700 && !rx) { rx = ball.x; ry = ball.y; rvx = ball.vx; }
+  });
+  ok(r.ev.some(e => e.type === 'portal') && rx > 750 && Math.abs(ry - 300) < 60 && rvx > 200, `portal teleports falling ball and launches at exit angle (vx=${rvx.toFixed(0)})`);
+}
+
+// ---- 31. Ultrahand mountSockets & Core / saved component packing
+{
+  const t = PRESETS.blank();
+  const lv = newPart(t, 'lever', 500, 500);
+  const sp = newPart(t, 'spinner', 800, 500);
+  const ss = newPart(t, 'seesaw', 1100, 500);
+  const lSocks = mountSockets(lv), sSocks = mountSockets(sp), ssSocks = mountSockets(ss);
+  ok(lSocks.length >= 4 && sSocks.length >= 5 && ssSocks.length >= 3, `Ultrahand mountSockets defined on hosts (lever:${lSocks.length}, spinner:${sSocks.length}, seesaw:${ssSocks.length})`);
+
+  let coreBad = 0;
+  for (const comp of CORE_COMPONENTS) {
+    const sc = PRESETS.blank();
+    const ps = instantiateComponent(sc, comp, 500, 500);
+    if (!ps.length) coreBad++;
+    const w = new World(compile(sc), { seed: 2 });
+    newPart(sc, 'drop', 500, 200);
+    for (let k = 0; k < 2 / DT; k++) {
+      w.step(DT); w.events.length = 0;
+      for (const b of w.balls) if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) coreBad++;
+    }
+  }
+  ok(coreBad === 0, `all ${CORE_COMPONENTS.length} CORE_COMPONENTS compile and simulate cleanly`);
+
+  // verify packComponent -> instantiateComponent preserves internal mounts & track links
+  const grp = PRESETS.blank();
+  const t1 = newPart(grp, 'track', 0, 0); t1.pts = [[100, 100], [300, 140]];
+  const t2 = newPart(grp, 'track', 0, 0); t2.pts = [[300, 140], [500, 180]]; t1.end = { type: 'link', to: t2.id, s: 0 };
+  const s1 = newPart(grp, 'spinner', 300, 300);
+  const b1 = newPart(grp, 'bell', 370, 300); b1.on = s1.id; b1.mountSocket = 'b0e';
+  const packed = packComponent(grp.parts, 'Test Group');
+  const dest = PRESETS.blank();
+  const placed = instantiateComponent(dest, packed, 900, 700);
+  const Ldest = compile(dest);
+  const nt1 = Ldest.rails.find(r => r.id === placed[0].id);
+  const nb1 = placed[3];
+  ok(placed.length === 4 && nt1.end.type === 'link' && nt1.end.to === placed[1].id && nb1.on === placed[2].id, 'packComponent -> instantiateComponent remaps internal track links and mounts');
+}
+
+// ---- 32. track solid side flip (distinct from Reverse)
+{
+  const sc = PRESETS.blank();
+  const tr = newPart(sc, 'track', 350, 500);
+  tr.pts = [[200, 500], [500, 500]];
+  tr.start = { type: 'fly' };
+  tr.end = { type: 'stop', e: 0.3 };
+  tr.autoPosts = true;
+
+  const def0 = compile(sc).rails[0];
+  const r0 = new World(compile(sc)).rails[0];
+  const m0 = r0.x.length >> 1;
+  ok(!isTrackSideFlipped(tr) && r0.ny[m0] < -0.99 && def0.posts[0][1] > 500, 'default horizontal track has upward solid normal and underside posts');
+
+  flipTrackSide(tr);
+  const def1 = compile(sc).rails[0];
+  const r1 = new World(compile(sc)).rails[0];
+  const m1 = r1.x.length >> 1;
+  ok(isTrackSideFlipped(tr) && tr.pts[0][0] === 200 && tr.pts[1][0] === 500 && tr.start.type === 'fly' && tr.end.type === 'stop',
+    'flipTrackSide keeps start and end unswapped');
+  ok(r1.ny[m1] > 0.99 && def1.posts[0][1] < 500, 'flipTrackSide inverts solid normal downward and moves posts to the top wire side');
+
+  // Reverse swaps start and end while keeping the flipped solid side
+  const shapeBtns = TYPES.track.fields.find(f => f.kind === 'buttons' && f.items.some(it => it[0] === 'Reverse'));
+  const reverseBtn = shapeBtns.items.find(it => it[0] === 'Reverse')[1];
+  reverseBtn(tr);
+  const rRev = new World(compile(sc)).rails[0];
+  const mRev = rRev.x.length >> 1;
+  ok(tr.pts[0][0] === 500 && tr.pts[1][0] === 200 && tr.start.type === 'stop' && tr.end.type === 'fly' && isTrackSideFlipped(tr) && rRev.ny[mRev] > 0.99,
+    'Reverse flips start and end without flipping the solid side');
+
+  // Reverse on a vertical track also preserves physical solid side
+  const vsc = PRESETS.blank();
+  const vt = newPart(vsc, 'track', 300, 400);
+  vt.pts = [[300, 200], [300, 600]];
+  vt.autoPosts = true;
+  const vr0 = new World(compile(vsc)).rails[0];
+  const vm0 = vr0.x.length >> 1;
+  reverseBtn(vt);
+  const vrRev = new World(compile(vsc)).rails[0];
+  ok(vt.pts[0][1] === 600 && vt.pts[1][1] === 200 && Math.sign(vrRev.nx[vrRev.x.length >> 1]) === Math.sign(vr0.nx[vm0]),
+    'Reverse on a vertical track keeps the same physical solid side');
+  flipTrackSide(vt);
+  const vrFlip = new World(compile(vsc)).rails[0];
+  ok(vrFlip.nx[vrFlip.x.length >> 1] === -vr0.nx[vm0] && vt.pts[0][1] === 600 && vt.pts[1][1] === 200,
+    'flipTrackSide on a vertical track flips solid side left <-> right without reversing endpoints');
+
+  // Physics check: rising ball passes normal 1-way track from below, stops against flipped solid side (+n)
+  const shootUp = flipped => {
+    const s = PRESETS.blank();
+    s.physics = 'tuned';
+    const t = newPart(s, 'track', 350, 500);
+    t.pts = [[200, 500], [500, 500]];
+    if (flipped) flipTrackSide(t);
+    const w = new World(compile(s), { seed: 1 });
+    w.balls.push({ state: 'free', x: 350, y: 540, vx: 0, vy: -1200, w: 0, color: 0 });
+    let minY = 999;
+    for (let k = 0; k < 0.25 / DT; k++) { w.step(DT); minY = Math.min(minY, w.balls[0].y); }
+    return minY;
+  };
+  const upNormal = shootUp(false), upFlipped = shootUp(true);
+  ok(upNormal < 480 && upFlipped >= 499,
+    `rising ball passes normal track (minY=${upNormal.toFixed(0)}) but stops under flipped solid side (minY=${upFlipped.toFixed(0)})`);
+
+  // In Real mode, dropping onto the top wire side (-n) of a flipped track bounces off the wire
+  const dropWire = () => {
+    const s = PRESETS.blank();
+    const t = newPart(s, 'track', 350, 500);
+    t.pts = [[200, 500], [500, 500]];
+    flipTrackSide(t);
+    newPart(s, 'ball', 350, 460);
+    const w = new World(compile(s), { seed: 1 });
+    w.populate(0);
+    let maxY = 0, bounced = false;
+    for (let k = 0; k < 0.25 / DT; k++) { w.step(DT); maxY = Math.max(maxY, w.balls[0].y); if (w.balls[0].vy < -20) bounced = true; }
+    return { maxY, bounced };
+  };
+  const dw = dropWire();
+  ok(dw.bounced && dw.maxY < 490, `Real mode ball bounces off top wire back of a flipped track (maxY=${dw.maxY.toFixed(0)})`);
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nPASS');
 process.exit(fails ? 1 : 0);
+

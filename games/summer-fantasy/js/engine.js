@@ -91,6 +91,15 @@ function resample(pts, h) {
   return { xs, ys, L, n };
 }
 
+export function railAutoSide(path, smooth = true) {
+  const dense = smooth === false ? path : catmull(path, 18);
+  const { xs, ys, n } = resample(dense, 2);
+  const mid = n >> 1, a = Math.max(0, mid - 1), b = Math.min(n - 1, mid + 1);
+  const dx = xs[b] - xs[a], dy = ys[b] - ys[a];
+  const tx = dx / (Math.hypot(dx, dy) || 1);
+  return (-tx) < 0 ? 'L' : 'R';
+}
+
 // ---------------------------------------------------------------- rails
 
 // A rail is defined by the path of the BALL CENTRE. Its support normal n
@@ -177,6 +186,8 @@ export class Helix {
     // def: id, cx, top, bottom, R, turns, dur, phase, dir (+1 / -1), exit:{rail, speed}
     this.dir = def.dir || 1;
     this.phase = def.phase || 0;
+    this.mouth = !!def.mouth;
+    this.solid = !!def.solid;
     this.len = this.turns * Math.hypot(2 * Math.PI * this.R, Math.abs(this.bottom - this.top) / this.turns);
   }
   point(u, out) {
@@ -217,7 +228,7 @@ export class Rotor {
       return { ...s, lx: s.c[0] - px, ly: s.c[1] - py, wx: 0, wy: 0 };
     });
     // heads that knock on instruments: the striker of a lever, a hammer
-    this.strikers = (def.strikers || []).map(k => ({ lx: k.c[0] - px, ly: k.c[1] - py, r: k.r, wx: 0, wy: 0 }));
+    this.strikers = (def.strikers || []).map(k => ({ lx: k.c[0] - px, ly: k.c[1] - py, r: k.r, solid: !!k.solid, e: k.e ?? 0.35, mu: k.mu ?? 0.2, mat: 'lever', wx: 0, wy: 0 }));
     this.limitHit = null; // {side, speed}
     this.limitEv = null;  // the limit knock of this step, if any
     this.firing = false; this.fireT = 0; this.cool = 0; this.onFor = 0; this.timer = def.flip ? def.flip.every || 0 : 0; this.touchN = -99;
@@ -637,6 +648,13 @@ export class World {
     this.solids = layout.solids;
     // things that sound when struck: bells, tubes, blocks, drum skins, strings
     this.instruments = this.solids.filter(o => o.inst);
+    this.passStrings = this.solids.filter(o => o.pass);
+    this.hasPassStrings = this.passStrings.length > 0 || this.rotors.some(rt => rt.shapes.some(sh => sh.pass));
+    this.portals = (layout.portals || []).map(p => {
+      const a = (p.angle || 0) * Math.PI / 180;
+      return { ...p, x0: p.x, y0: p.y, a0: a, dx: Math.cos(a), dy: Math.sin(a) };
+    });
+    this.portalById = Object.fromEntries(this.portals.map(p => [p.id, p]));
     this._g = { qx: 0, qy: 0, ox: 0, oy: 0, nx: 0, ny: 1, gap: 1 };
     this.striking = this.rotors.some(r => r.strikers.length || r.def.strikeShapes);
     this.flippers = this.rotors.filter(r => r.def.flip);
@@ -685,6 +703,7 @@ export class World {
       id: this.balls.length, x, y, vx: 0, vy: 0, w: 0, r: BALL_R,
       state: 'free', rail: null, s: 0, v: 0, helix: null, u: 0,
       ignore: null, ignoreT: 0, still: 0, funnel: null, funnelT: 0, lastHarp: -1,
+      skipHelix: null, skipHelixT: 0, portalLock: null,
       hold: null, trail: 0, z: 0,
     };
     this.balls.push(b);
@@ -713,8 +732,10 @@ export class World {
   }
 
   enterHelix(b, h, speed) {
-    b.state = 'helix'; b.helix = h; b.u = 0; b.v = speed; b.rail = null; b.funnel = null;
-    b.hv = this.real ? Math.max(20, speed) : undefined;
+    const vin = speed > 0 ? speed : Math.hypot(b.vx || 0, b.vy || 0);
+    const vt = h.len / h.dur;
+    b.state = 'helix'; b.helix = h; b.u = 0; b.v = vin || speed; b.rail = null; b.funnel = null;
+    b.hv = this.real ? Math.max(120, Math.min(vt * 2.2, vin || vt)) : undefined;
     b.hx0 = b.x; b.hy0 = b.y; // ease in from wherever the ball was
     this.route('helix:' + h.id, b);
   }
@@ -740,14 +761,26 @@ export class World {
     if (this.flippers.length) this.flipperStep(dt);
     for (const r of this.rotors) if (!r.rig) r.step(dt, ev);
     for (const g of this.rigs) g.step(dt, ev);
+    for (const p of this.portals) {
+      if (!p.host) continue;
+      const r = this.rotorById[p.host]; if (!r) continue;
+      r.world(p.x0, p.y0, this._tmp);
+      p.x = this._tmp[0]; p.y = this._tmp[1];
+      const a = p.a0 + r.theta;
+      p.dx = Math.cos(a); p.dy = Math.sin(a);
+    }
     if (this.striking) this.strikeContacts();
     for (const b of this.balls) {
       if (b.ignoreT > 0) { b.ignoreT -= dt; if (b.ignoreT <= 0) b.ignore = null; }
-      if (b.state === 'rail') this.stepRail(b, dt);
-      else if (b.state === 'wait') continue;
+      if (b.skipHelixT > 0) { b.skipHelixT -= dt; if (b.skipHelixT <= 0) b.skipHelix = null; }
+      if (b.state === 'rail') {
+        this.stepRail(b, dt);
+        if (b.state === 'rail' && this.hasPassStrings) this.passStringRail(b);
+      } else if (b.state === 'wait') continue;
       else if (b.state === 'helix') this.stepHelix(b, dt);
       else if (b.state === 'held') this.stepHeld(b, dt);
       else this.stepFree(b, dt);
+      if (this.portals.length && (b.state === 'free' || b.state === 'rail')) this.portalContacts(b);
     }
     this.queueSpacing();
     this.gatePush(dt);
@@ -903,10 +936,12 @@ export class World {
   stepHelix(b, dt) {
     const h = b.helix;
     if (this.real) {
-      // gravity down the coil against its friction: a ball comes in at the
-      // speed it has and settles toward the coil's own pace (its Time to fall)
       const vt = h.len / h.dur;
-      b.hv = (b.hv ?? vt) + (vt - (b.hv ?? vt)) * Math.min(1, 2.5 * dt);
+      const sinA = Math.max(0.05, (h.bottom - h.top) / h.len);
+      const gAlong = ROLL * G * sinA;
+      const cur = b.hv ?? vt;
+      const drag = vt > 1 ? gAlong * (cur / vt) * (cur / vt) : 0;
+      b.hv = Math.max(80, cur + (gAlong - drag) * dt);
       b.u += (b.hv / h.len) * dt;
       b.v = b.hv;
     } else {
@@ -924,6 +959,7 @@ export class World {
         // nothing under the coil: the ball just drops out of the bottom
         b.state = 'free'; b.helix = null; b.x = this._tmp[0]; b.y = this._tmp[1];
         b.vx = 0; b.vy = 120; b.w = 0; b.z = 0;
+        b.skipHelix = h; b.skipHelixT = 0.25;
         this.events.push({ type: 'exit', helix: h.id, x: b.x, y: b.y });
         return;
       }
@@ -941,7 +977,7 @@ export class World {
       return;
     }
     h.point(b.u, this._tmp);
-    const k = Math.min(1, b.u / 0.08), e = k * k * (3 - 2 * k);
+    const k = Math.min(1, (b.u * h.len) / 18), e = k * k * (3 - 2 * k);
     b.x = b.hx0 + (this._tmp[0] - b.hx0) * e; b.y = b.hy0 + (this._tmp[1] - b.hy0) * e; b.z = this._tmp[2] * e;
   }
 
@@ -955,6 +991,7 @@ export class World {
     const ex = h.exit || {}, rail = this.railById[ex.rail];
     this.events.push({ type: 'exit', helix: h.id, x: a[0], y: a[1] });
     b.z = 0; b.hv = undefined;
+    b.skipHelix = h; b.skipHelixT = 0.25;
     if (!rail) { b.state = 'free'; b.helix = null; b.x = a[0]; b.y = a[1]; b.vx = vx; b.vy = vy; b.w = 0; return; }
     const s = ex.s === 'end' ? rail.L : (ex.s || 0);
     const [i] = rail.idx(s);
@@ -1001,10 +1038,11 @@ export class World {
     // real: the throat, or a ball that has come to rest low in the cone
     const settled = this.real && b.funnelT > 0.3 && Math.hypot(b.vx, b.vy) < 30;
     if (Math.hypot(ax, dy) < f.throat || (!this.real && b.y > f.base[1] - 6) || settled) {
-      this.events.push({ type: 'catch', funnel: f.id, x: b.x, y: b.y, speed: Math.hypot(b.vx, b.vy), quiet: !!f.silent });
+      const sp = Math.hypot(b.vx, b.vy);
+      this.events.push({ type: 'catch', funnel: f.id, x: b.x, y: b.y, speed: sp, quiet: !!f.silent });
       this.route('catch:' + f.id, b);
       const h = this.helixById[f.helix];
-      if (h) this.enterHelix(b, h, 0);
+      if (h) this.enterHelix(b, h, sp);
       else {
         // no coil under it: the ball drops straight out of the throat
         b.funnel = null; b.skipFunnel = f; b.skipT = 0.4;
@@ -1022,9 +1060,76 @@ export class World {
     return s1 >= 0 && s2 >= 0 && s3 >= 0;
   }
 
+  // ---- portals: balls entering an entry/two-way portal warp out its partner
+  portalContacts(b) {
+    if (b.portalLock) {
+      const lock = this.portalById[b.portalLock];
+      if (!lock || Math.hypot(b.x - lock.x, b.y - lock.y) > lock.r + BALL_R + 6) b.portalLock = null;
+    }
+    for (const p of this.portals) {
+      if (p.role === 'out' || p.id === b.portalLock) continue;
+      if (Math.hypot(b.x - p.x, b.y - p.y) > p.r + BALL_R * 0.45) continue;
+      const mates = this.portals.filter(q => q !== p && q.channel === p.channel && q.role !== 'in');
+      if (!mates.length) continue;
+      const dest = mates.find(q => q.role === 'out') || mates[0];
+      let vx = b.vx, vy = b.vy;
+      if (b.state === 'rail') {
+        const [i] = b.rail.idx(b.s);
+        vx = b.v * b.rail.tx[i]; vy = b.v * b.rail.ty[i];
+        this.detach(b, b.x, b.y, vx, vy, false);
+      }
+      const sp = Math.max(90, Math.hypot(vx, vy) * (dest.boost ?? 1));
+      b.x = dest.x + dest.dx * Math.min(8, dest.r * 0.25);
+      b.y = dest.y + dest.dy * Math.min(8, dest.r * 0.25);
+      b.vx = dest.dx * sp; b.vy = dest.dy * sp;
+      b.portalLock = dest.id;
+      b.ignore = null; b.ignoreT = 0; b.funnel = null;
+      this.route('portal:' + p.id + '>' + dest.id, b);
+      this.events.push({ type: 'portal', from: p.id, to: dest.id, x1: p.x, y1: p.y, x2: dest.x, y2: dest.y, channel: p.channel, speed: sp });
+      return;
+    }
+  }
+
+  // ---- pass-through guitar strings touched by a ball rolling on a track
+  passStringRail(b) {
+    const r = b.rail, [i] = r.idx(b.s);
+    const sp = Math.abs(b.v);
+    const check = (ax, ay, bx, by, sr, s, rotor) => {
+      const ex = bx - ax, ey = by - ay, L2 = ex * ex + ey * ey || 1;
+      let t = ((b.x - ax) * ex + (b.y - ay) * ey) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = ax + ex * t, qy = ay + ey * t;
+      const dx = b.x - qx, dy = b.y - qy, rr = BALL_R + (sr || 1.5);
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= rr * rr) return;
+      const L = Math.sqrt(L2), Nx = -ey / L, Ny = ex / L;
+      const sd = (b.x - qx) * Nx + (b.y - qy) * Ny;
+      const key = s.id || 'soft', mem = (b.soft || (b.soft = {}))[key];
+      const live = !!mem && this.stepN - mem.n <= 4;
+      const side = live ? mem.side : (sd >= 0 ? 1 : -1);
+      if (!live && sp > 35) {
+        this.events.push({ type: 'hit', x: qx, y: qy, speed: sp, mat: s.mat, id: s.id || (rotor && rotor.id), note: s.note, snd: s.snd });
+      }
+      b.soft[key] = { side, n: this.stepN, pass: true };
+    };
+    for (const s of this.passStrings) check(s.a[0], s.a[1], s.b[0], s.b[1], s.r || 1.5, s, null);
+    for (const rt of this.rotors) for (const sh of rt.shapes) {
+      if (sh.pass && sh.type === 'seg') check(sh.wax, sh.way, sh.wbx, sh.wby, sh.r || 1.5, sh, rt);
+    }
+    void i;
+  }
+
   // ------------------------------------------------------------ contacts
 
   freeContacts(b) {
+    // spiral mouths: catch only inside the top ring opening (no giant funnel)
+    for (const h of this.helices) {
+      if (!h.mouth || h === b.skipHelix) continue;
+      const rx = h.coilR || h.R * 4 || 16;
+      if (Math.abs(b.x - h.cx) <= Math.max(rx - 2, 10) && b.y >= h.top - BALL_R * 0.35 && b.y <= h.top + BALL_R * 0.9 && b.vy > -10) {
+        this.enterHelix(b, h, Math.hypot(b.vx, b.vy));
+        return;
+      }
+    }
     // funnels
     if (b.skipT > 0) { b.skipT -= DT; if (b.skipT <= 0) b.skipFunnel = null; }
     if (!b.funnel) {
@@ -1042,6 +1147,21 @@ export class World {
       if (s.type === 'seg') this.segContact(b, s.a[0], s.a[1], s.b[0], s.b[1], s.r || 2, s, null, 0, 0, 0, 0);
       else if (s.type === 'circle') this.circleContact(b, s.c[0], s.c[1], s.r, s);
     }
+    // outer coil walls & rim posts in real physics so balls bounce off the outside of a spiral
+    if (this.real) {
+      const mat = { e: 0.28, mu: 0.25, mat: 'wire' };
+      for (const h of this.helices) {
+        if (!h.solid || h === b.skipHelix) continue;
+        const rx = (h.coilR || h.R * 4 || 16) + 2, lean = h.lean || 0;
+        if (b.y < h.top - BALL_R - 8 || b.y > h.bottom + BALL_R + 4) continue;
+        this.circleContact(b, h.cx - rx, h.top, 2.5, mat);
+        this.circleContact(b, h.cx + rx, h.top, 2.5, mat);
+        if (h.bottom - h.top > 24) {
+          this.segContact(b, h.cx - rx, h.top + 6, h.cx + lean - rx, h.bottom - 12, 2.2, mat, null, 0, 0);
+          this.segContact(b, h.cx + rx, h.top + 6, h.cx + lean + rx, h.bottom - 12, 2.2, mat, null, 0, 0);
+        }
+      }
+    }
     for (const f of this.funnels) for (const w of f.walls) this.segContact(b, w[0], w[1], w[2], w[3], 2, f.wallMat, null, 0, 0, 0, 0);
     if (b.funnel && b.funnel.sides) for (const w of b.funnel.sides) this.segContact(b, w[0], w[1], w[2], w[3], 2, b.funnel.wallMat || PRONGS, null, 0, 0);
     // rotors
@@ -1053,6 +1173,7 @@ export class World {
         if (sh.type === 'seg') this.segContact(b, sh.wax, sh.way, sh.wbx, sh.wby, sh.r || 2.5, sh, r);
         else this.rotorCircle(b, r, sh);
       }
+      for (const k of r.strikers) if (k.solid) this.rotorCircle(b, r, k);
     }
     // lift: pins, chain strand, guide
     const L = this.lift;
@@ -1151,14 +1272,18 @@ export class World {
       return dx * dx + dy * dy < rr * rr;
     };
     const circ = (cx, cy, cr) => (b.x - cx) ** 2 + (b.y - cy) ** 2 < (BALL_R + cr - 0.5) ** 2;
-    for (const s of this.solids) if (s.type === 'seg' ? near(s.a[0], s.a[1], s.b[0], s.b[1], s.r || 2) : circ(s.c[0], s.c[1], s.r)) { hitSomething = true; break; }
+    for (const s of this.solids) {
+      if (s.pass) continue;
+      if (s.type === 'seg' ? near(s.a[0], s.a[1], s.b[0], s.b[1], s.r || 2) : circ(s.c[0], s.c[1], s.r)) { hitSomething = true; break; }
+    }
     if (!hitSomething) for (const r of this.rotors) {
       const dxp = b.x - r.px, dyp = b.y - r.py;
       if (dxp * dxp + dyp * dyp > (r.def.reach || 260) ** 2) continue;
       for (const sh of r.shapes) {
-        if (sh.collide === false) continue;
+        if (sh.collide === false || sh.pass) continue;
         if (sh.type === 'seg' ? near(sh.wax, sh.way, sh.wbx, sh.wby, sh.r || 2.5) : circ(sh.wx, sh.wy, sh.r)) { hitSomething = true; break; }
       }
+      if (!hitSomething) for (const k of r.strikers) if (k.solid && circ(k.wx, k.wy, k.r)) { hitSomething = true; break; }
       if (hitSomething) break;
     }
     if (!hitSomething) return;
@@ -1178,7 +1303,7 @@ export class World {
     let dx = b.x - qx, dy = b.y - qy;
     const rr = BALL_R + sr;
     const d2 = dx * dx + dy * dy;
-    if (mat.soft) return this.softSeg(b, ex, ey, L2, t, qx, qy, d2, rr, mat, rotor);
+    if (mat.soft || mat.pass) return this.softSeg(b, ex, ey, L2, t, qx, qy, d2, rr, mat, rotor);
     if (d2 >= rr * rr) return false;
     const d = Math.sqrt(d2) || 1e-6;
     const nx = dx / d, ny = dy / d;
@@ -1212,6 +1337,18 @@ export class World {
     const sd = (b.x - qx) * Nx + (b.y - qy) * Ny;
     const key = mat.id || 'soft', mem = (b.soft || (b.soft = {}))[key];
     const live = !!mem && this.stepN - mem.n <= 3;
+    if (mat.pass) {
+      if (d2 >= rr * rr || ((t <= 0 || t >= 1) && d2 >= rr * rr)) return false;
+      const side = live ? mem.side : (sd >= 0 ? 1 : -1);
+      if (!live) {
+        const sp = Math.hypot(b.vx, b.vy);
+        if (sp > 35) this.events.push({ type: 'hit', x: qx, y: qy, speed: sp, mat: mat.mat, id: mat.id || (rotor && rotor.id), note: mat.note, snd: mat.snd });
+        const damp = 1 - Math.min(0.1, 0.03 * ((mat.soft ? mat.soft.k : 10000) / 20000));
+        b.vx *= damp; b.vy *= damp;
+      }
+      b.soft[key] = { side, n: this.stepN, pass: true };
+      return true;
+    }
     if (!live && d2 >= rr * rr) return false;
     // off the end of the string, it lets go
     if ((t <= 0 || t >= 1) && d2 >= rr * rr) return false;
@@ -1341,7 +1478,7 @@ export class World {
       if (!all && !r.strikers.length) continue;
       const reach = (r.def.reach || 260) + 20;
       for (const s of all ? S : this.instruments) {
-        if (s._part === r.id) continue;   // its own frame
+        if (s._part === r.id || s.pass) continue;   // its own frame or pass-through string
         const e = s._ext || (s._ext = extentOf(s));
         if (Math.hypot(e[0] - r.px, e[1] - r.py) > reach + e[2]) continue;
         for (const k of r.strikers) this.touchStatic(r, k, s, true);
@@ -1645,7 +1782,7 @@ export class World {
   }
 
   respawn(b) {
-    b.still = 0; b.funnel = null; b.helix = null; b.ignore = null;
+    b.still = 0; b.funnel = null; b.helix = null; b.ignore = null; b.portalLock = null; b.skipHelix = null; b.skipHelixT = 0;
     const q = this.railById[this.layout.respawnRail];
     if (b.home && !this.spawns.length && !q) { this.placeHome(b); return; }
     if (this.spawns.length || !q) { this.park(b); return; }
@@ -1670,7 +1807,7 @@ World.prototype.addPlaced = function (d) {
 World.prototype.placeHome = function (b) {
   const h = b.home;
   b.state = 'free'; b.rail = null; b.helix = null; b.funnel = null; b.hold = null;
-  b.x = h.x; b.y = h.y; b.vx = 0; b.vy = 0; b.w = 0; b.z = 0; b.still = 0; b.ignore = null;
+  b.x = h.x; b.y = h.y; b.vx = 0; b.vy = 0; b.w = 0; b.z = 0; b.still = 0; b.ignore = null; b.portalLock = null; b.skipHelix = null; b.skipHelixT = 0;
   // set down on a track, it sits on the track
   let best = null, bd = BALL_R + 4;
   for (const r of this.rails) {
@@ -1693,7 +1830,7 @@ World.prototype.park = function (b) {
     if (n < bn) { bn = n; best = sp; }
   }
   b.state = 'wait'; b.spawn = best ? best.id : null; b.waitT = this.time;
-  b.rail = null; b.helix = null; b.funnel = null; b.hold = null;
+  b.rail = null; b.helix = null; b.funnel = null; b.hold = null; b.portalLock = null; b.skipHelix = null; b.skipHelixT = 0;
   b.vx = 0; b.vy = 0; b.v = 0; b.w = 0; b.z = 0;
   if (best) { b.x = best.x; b.y = best.y; }
 };

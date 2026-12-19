@@ -346,6 +346,19 @@ export class Sound {
     this.noiseBurst(x, y, 900, 1, 0.025, a * 0.5, 0.15, 'lowpass', note);
   }
 
+  portal(x, y, v = 0.6) {
+    if (!this.allow('portal', 0.04)) return;
+    const ctx = this.ctx, t = ctx.currentTime + 0.001, a = 0.22 * Math.min(1, 0.35 + v);
+    const note = this.begin('fx', x, y, 1, 0.26);
+    for (const [f0, f1] of [[320, 880], [640, 1320]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + 0.16);
+      g.gain.setValueAtTime(a * 0.55, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      o.connect(g); g.connect(note.gn); o.start(t); o.stop(t + 0.23); note.srcs.push(o);
+    }
+    note.end = t + 0.24;
+  }
+
   harp(i, x, y, v) {
     if (!this.allow('harp' + i, 0.03)) return;
     // the tall rods on the left are the low notes
@@ -455,6 +468,7 @@ export class Sound {
       case 'flip': if (e.up) this.snap(e.x, e.y, 0.5, 'flip:' + e.id); else this.tick(e.x, e.y, 0.25, 1100, 'flipdown'); break;
       case 'harp': this.harp(e.i, e.x, e.y, v / 700); break;
       case 'twang': this.twang(e.x, e.y, v / 900, e.prong); break;
+      case 'portal': this.portal(e.x2 ?? e.x, e.y2 ?? e.y, v / 900); break;
       case 'catch': if (e.quiet) this.tick(e.x, e.y, 0.3, 2200, 'exit'); else this.twang(e.x, e.y, 0.5, 3); break;
       case 'spawn': this.tick(e.x, e.y, 0.25, 1300, 'pickup'); break;
       case 'pickup': this.tick(e.x, e.y, 0.6, 1500, 'pickup'); break;

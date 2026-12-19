@@ -2,7 +2,6 @@
 // pull it apart and build their own in Build mode.
 
 import { World, BALL_R, DT } from './engine.js';
-import { Renderer, PALETTES } from './render.js';
 import { StudioRenderer } from './studio.js';
 import { Sound } from './audio.js';
 import { compile, PRESETS, deserialize, rotorAt, isReal } from './scene.js';
@@ -24,27 +23,21 @@ const sound = new Sound();
 const app = {
   scene: null, layout: null, world: null, renderer: null,
   mode: 'play',
-  look: store.get('sf.look') === 'gallery' ? 'gallery' : 'studio',
-  palette: PALETTES[q.get('pal')] ? q.get('pal') : store.get('sf.palette') === 'winter' ? 'winter' : 'summer',
   playing: true, speed: 1,
   follow: null, held: null,
   dirty: false,
   store,
 };
-const view = { s: 1, cx: 868, cy: 580, W: 1, H: 1, dpr: 1, busy: false };
+const view = { s: 1, cx: 600, cy: 400, W: 1, H: 1, dpr: 1, busy: false };
 app.view = view;
 
 const forCompile = s => (s.hideFrame ? { ...s, parts: s.parts.filter(p => p.type !== 'frame') } : s);
 const pristine = () => !app.scene.hideFrame && JSON.stringify(app.scene.parts) === SF_PARTS;
-const minBalls = () => app.scene.minBalls ?? 1;
+const minBalls = () => app.scene.minBalls ?? 0;
 
 function makeRenderer() {
-  const gallery = app.mode === 'play' && app.look === 'gallery' && pristine();
-  if (gallery) {
-    if (!(app.renderer instanceof Renderer)) app.renderer = new Renderer(app.world, app.layout, app.palette);
-    else app.renderer.world = app.world;
-  } else if (app.renderer instanceof StudioRenderer) app.renderer.setWorld(app.world, app.layout);
-  else app.renderer = new StudioRenderer(app.world, app.layout, app.palette);
+  if (app.renderer instanceof StudioRenderer) app.renderer.setWorld(app.world, app.layout);
+  else app.renderer = new StudioRenderer(app.world, app.layout);
   app.renderer.showBounds = !!app.bounds;
 }
 
@@ -53,14 +46,14 @@ function load(scene, { balls, warm } = {}) {
   app.scene = scene;
   app.layout = compile(forCompile(scene));
   const w = new World(app.layout, { seed: (Math.random() * 1e9) | 0 });
-  w.populate(Math.max(minBalls(), Math.min(MAX_BALLS, balls ?? scene.balls ?? 8)));
-  const secs = warm ?? (scene.origin === 'summer' ? 22 : 3);
+  w.populate(Math.max(minBalls(), Math.min(MAX_BALLS, balls ?? scene.balls ?? 0)));
+  const secs = warm ?? (scene.origin === 'summer' ? 22 : scene.parts.length ? 3 : 0);
   for (let k = 0; k < secs / DT; k++) { w.step(DT); w.events.length = 0; }
   app.world = w; app.follow = null; app.held = null;
   makeRenderer();
   editor.resetHistory();
   $('name').textContent = scene.name || 'My machine';
-  $('sub').textContent = scene.origin === 'summer' ? 'After George Rhoads' : 'Built by you';
+  $('sub').textContent = scene.origin === 'summer' ? 'After George Rhoads' : 'Studio builder';
   document.title = `${scene.name || 'My machine'} — Daddy Waggles`;
   syncCount(); syncWarn(); syncMenu();
   target = fitView();
@@ -145,7 +138,7 @@ app.reset = reset;
 
 app.markDirty = () => { app.dirty = true; };
 app.saved = () => {
-  if (!pristine()) store.set('sf.mine', JSON.stringify(app.scene));
+  if (!pristine() && app.scene.parts.length > 0) store.set('sf.mine', JSON.stringify(app.scene));
   syncMenu();
 };
 
@@ -235,23 +228,25 @@ app.closeSheets = () => {
 };
 app.preview = p => {
   if (!p) return;
-  // a standalone instrument: play it where it is
-  const tap = { bell: 'bell', chime: 'chime', drum: 'drum', string: 'string', wood: 'wood' }[p.type];
+  const tap = p.type === 'bell' ? (p.style === 'bumper' ? 'bumper' : 'bell')
+    : p.type === 'pad' ? (p.style || 'pad')
+    : (p.type === 'chime' || p.type === 'string' || p.type === 'band') ? p.type : null;
   if (tap) {
     const D = app.layout.deco, find = (list, key = 'id') => (list || []).find(g => g[key] === p.id);
     let at = null;
-    if (p.type === 'bell') { const g = find(D.bells); at = g ? { x: g.c[0], y: g.c[1], note: g.note } : null; }
-    else if (p.type === 'chime') { const g = find(D.chimes); at = g ? { x: (g.x0 + g.x1) / 2, y: g.y0 + 30, note: g.note } : null; }
-    else if (p.type === 'drum') { const g = find(D.drums); at = g ? { x: g.x, y: g.y, snd: { hz: g.hz, snare: g.snare, size: g.w } } : null; }
-    else if (p.type === 'string') { const g = find(D.strings); at = g ? { x: (g.a[0] + g.b[0]) / 2, y: (g.a[1] + g.b[1]) / 2, note: g.note, snd: { color: g.color } } : null; }
-    else if (p.type === 'wood') { const g = find(D.woods); at = g ? { x: g.pts[0][0], y: g.pts[0][1], snd: { tone: p.tone } } : null; }
-    if (!at) at = { x: p.x || 0, y: p.y || 0, note: p.note };
+    if (tap === 'bell') { const g = find(D.bells); at = g ? { x: g.c[0], y: g.c[1], note: g.note } : null; }
+    else if (tap === 'bumper') { const g = find(D.bumpers); at = g ? { x: g.c[0], y: g.c[1], note: g.note } : null; }
+    else if (tap === 'chime') { const g = find(D.chimes); at = g ? { x: (g.x0 + g.x1) / 2, y: g.y0 + 30, note: g.note } : null; }
+    else if (tap === 'drum') { const g = find(D.drums); at = g ? { x: g.x, y: g.y, snd: { hz: g.hz, snare: g.snare, size: g.w } } : null; }
+    else if (tap === 'string') { const g = find(D.strings); at = g ? { x: (g.a[0] + g.b[0]) / 2, y: (g.a[1] + g.b[1]) / 2, note: g.note, snd: { color: g.color } } : null; }
+    else if (tap === 'wood') { const g = find(D.woods); at = g ? { x: g.pts[0][0], y: g.pts[0][1], snd: { tone: p.tone } } : { x: p.x || 0, y: p.y || 0, snd: { tone: p.tone } }; }
+    else if (tap === 'cymbal') { at = { x: p.x || 0, y: p.y || 0, snd: { kind: p.kind || 'crash', size: p.w || 80 } }; }
+    if (!at) at = { x: p.x ?? p.cx ?? 0, y: p.y ?? p.top ?? 0, note: p.note };
     sound.unlock();
     const inst = { what: tap, id: p.id, note: p.note, ...at };
     sound.tap(inst); app.renderer.event && app.renderer.event({ type: 'tap', ...inst });
     return;
   }
-  if (p.type === 'cymbal') { sound.unlock(); const inst = { what: 'cymbal', id: p.id, x: p.x, y: p.y, snd: { kind: p.kind, size: p.w } }; sound.tap(inst); app.renderer.event && app.renderer.event({ type: 'tap', ...inst }); return; }
   if (!p.rotor || !p.rotor.sound) return;
   sound.unlock();
   const d = rotorAt(p), n = d.sound.note;
@@ -407,8 +402,9 @@ function setMode(m) {
 for (const b of document.querySelectorAll('#mode button')) b.onclick = () => setMode(b.dataset.mode);
 
 function syncWarn() {
-  const none = !app.layout.lift && !app.layout.spawns.length;
-  $('warn').hidden = !(none && app.mode === 'build');
+  const hasParts = app.scene && app.scene.parts.length > 0;
+  const none = !app.layout.lift && !app.layout.spawns.length && !(app.layout.balls && app.layout.balls.length);
+  $('warn').hidden = !(hasParts && none && app.mode === 'build');
 }
 
 // ---------------------------------------------------------------- controls
@@ -425,9 +421,8 @@ $('play').onclick = togglePlay;
 $('sim').onclick = togglePlay;
 $('reset').onclick = reset;
 $('reset-b').onclick = reset;
-$('draw').onclick = () => editor.setTool('draw');
 app.syncTool = () => {
-  $('draw').setAttribute('aria-pressed', String(editor.tool === 'draw'));
+  const d = $('draw'); if (d) d.setAttribute('aria-pressed', String(editor.tool === 'draw'));
   document.body.dataset.tool = editor.tool || '';
   canvas.style.cursor = '';
 };
@@ -508,14 +503,6 @@ $('i-del').onclick = () => editor.remove();
 
 function syncMenu() {
   if (!app.scene) return;
-  const pure = pristine();
-  for (const b of document.querySelectorAll('#m-look button')) {
-    b.setAttribute('aria-pressed', String(b.dataset.v === app.look));
-  }
-  $('m-look-note').textContent = pure
-    ? (app.mode === 'build' ? 'Build mode always uses Studio, so handles show.' : 'Gallery is the photo-real version of the original.')
-    : 'Gallery only draws the original, unchanged. Your machine uses Studio.';
-  for (const b of document.querySelectorAll('#m-pal button')) b.setAttribute('aria-pressed', String(b.dataset.v === app.palette));
   const hasFrame = app.scene.parts.some(p => p.type === 'frame');
   $('m-frame-row').hidden = !hasFrame;
   for (const b of document.querySelectorAll('#m-frame button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'hide') === !!app.scene.hideFrame));
@@ -530,15 +517,6 @@ function syncMenu() {
   $('m-mine').disabled = !mine;
   $('m-name').value = app.scene.name || '';
 }
-for (const b of document.querySelectorAll('#m-look button')) b.onclick = () => {
-  app.look = b.dataset.v; store.set('sf.look', app.look);
-  if (app.look === 'gallery' && !pristine()) toast('Gallery only draws the original Summer Fantasy');
-  makeRenderer(); syncMenu();
-};
-for (const b of document.querySelectorAll('#m-pal button')) b.onclick = () => {
-  app.palette = b.dataset.v; store.set('sf.palette', app.palette);
-  app.renderer.setPalette(app.palette); syncMenu();
-};
 for (const b of document.querySelectorAll('#m-frame button')) b.onclick = () => {
   app.scene.hideFrame = b.dataset.v === 'hide' || undefined;
   app.markDirty(); editor.commit(); syncMenu();
@@ -566,13 +544,13 @@ $('m-name').onchange = e => {
 
 function startFrom(scene, msg) {
   const cur = JSON.stringify(app.scene);
-  if (!pristine() && store.get('sf.mine') !== cur) store.set('sf.mine', cur);
+  if (!pristine() && app.scene.parts.length > 0 && store.get('sf.mine') !== cur) store.set('sf.mine', cur);
   load(scene, { balls: scene.origin === 'summer' ? 24 : scene.balls });
   app.closeSheets();
   if (msg) toast(msg);
 }
-$('m-summer').onclick = () => startFrom(PRESETS.summer(), 'Summer Fantasy, as built');
-$('m-blank').onclick = () => { startFrom(PRESETS.blank(), 'A ball drop and one track. Add parts with + Parts.'); setMode('build'); };
+$('m-summer').onclick = () => { startFrom(PRESETS.summer(), 'Summer Fantasy, as built'); setMode('play'); };
+$('m-blank').onclick = () => { startFrom(PRESETS.blank(), 'Blank canvas. Open + Parts to start building.'); setMode('build'); };
 $('m-mine').onclick = () => {
   try { startFrom(deserialize(store.get('sf.mine')), 'Your last machine'); }
   catch { toast('Could not open your saved machine'); }
@@ -651,6 +629,8 @@ function frame(now) {
     draft: build ? editor.draft : null,
     box: build ? editor.box : null,
     glue: build ? editor.glueAim : null,
+    sockets: build ? editor.dragSockets : null,
+    mountedBonds: build ? editor.mountedBonds() : null,
     overlay: refImg && refImg.complete ? c => { c.globalAlpha = refAlpha; c.drawImage(refImg, 0, 0, 1737, 1158); c.globalAlpha = 1; } : null,
   });
 
@@ -662,12 +642,21 @@ function frame(now) {
 }
 
 addEventListener('resize', resize);
-document.body.dataset.mode = 'play';
-load(PRESETS.summer(), { balls: 24 });
+if (q.has('summer')) {
+  document.body.dataset.mode = 'play';
+  load(PRESETS.summer(), { balls: 24 });
+} else {
+  document.body.dataset.mode = 'build';
+  load(PRESETS.blank(), { balls: 0, warm: 0 });
+  setMode('build');
+  const h = $('hint');
+  if (h) h.innerHTML = 'Open <b>+ Parts</b> to add tracks &amp; parts &middot; Drag handles to shape &middot; Menu for <b>Summer Fantasy</b>';
+}
 resize();
 Object.assign(view, fitView()); target = null;
 syncSound(); syncPlay();
-if (q.has('build')) setMode('build');
+if (q.has('play')) setMode('play');
+else if (q.has('build')) setMode('build');
 requestAnimationFrame(t => { last = t; frame(t); });
 
 // for poking at it from the console

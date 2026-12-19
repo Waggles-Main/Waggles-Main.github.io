@@ -22,13 +22,6 @@ export const STUDIO_PALETTES = {
     plate: '#d9dde3', sprocket: '#ff6a1a', chain: '#3f4652', pin: '#e9e1cc',
     balls: ['#ff5722', '#0ea5e9', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#14b8a6', '#ef4444'],
   },
-  winter: {
-    name: 'Winter',
-    wire: '#8a93a1', wireBack: '#b9bec7', teal: '#0284c7', orange: '#1e3a8a', lever: '#f05a28',
-    brass: '#b7bfca', bell: '#e9edf2', bellRim: '#7b8594', wood: '#3b9ddb', pad: '#f05a28',
-    plate: '#d9dde3', sprocket: '#1e3a8a', chain: '#3f4652', pin: '#d2ad70',
-    balls: ['#0284c7', '#1e3a8a', '#f05a28', '#10b981', '#7c3aed', '#e11d48', '#0d9488', '#f59e0b'],
-  },
 };
 
 // ---------------------------------------------------------------- helpers
@@ -61,6 +54,7 @@ function label(ctx, text, x, y, size, color = INK) {
   ctx.fillStyle = color; ctx.fillText(text, x, y);
 }
 const STRING_COL = { steel: '#9aa3ad', brass: '#c99a3b', nylon: '#e9dfc4' };
+const PORTAL_COLS = ['#0e8a9c', '#ff6a1a', '#8b5cf6', '#10b981', '#ec4899', '#f59e0b'];
 const hzName = hz => noteName(Math.round(69 + 12 * Math.log2(hz / 440)));
 const segNear = (x, y, a, b) => {
   const ex = b[0] - a[0], ey = b[1] - a[1], L2 = ex * ex + ey * ey || 1;
@@ -80,18 +74,15 @@ function pointInPoly(x, y, pts) {
 // ---------------------------------------------------------------- renderer
 
 export class StudioRenderer {
-  constructor(world, layout, palette = 'summer') {
-    this.P = STUDIO_PALETTES[palette] || STUDIO_PALETTES.summer;
-    this.paletteName = STUDIO_PALETTES[palette] ? palette : 'summer';
+  constructor(world, layout) {
+    this.P = STUDIO_PALETTES.summer;
+    this.paletteName = 'summer';
     this.ripples = []; this.floaters = [];
     this.trails = new WeakMap();
     this.setWorld(world, layout);
   }
 
-  setPalette(name) {
-    if (!STUDIO_PALETTES[name]) return;
-    this.P = STUDIO_PALETTES[name]; this.paletteName = name;
-  }
+  setPalette() {}
 
   // called whenever the machine changes
   setWorld(world, layout) {
@@ -186,6 +177,12 @@ export class StudioRenderer {
       }
     } else if (e.type === 'twang') {
       const a = this.prongAmp[e.funnel]; if (a && a.length) a[e.prong] = Math.max(a[e.prong], 1.5 + 5 * s);
+    } else if (e.type === 'portal') {
+      const col = PORTAL_COLS[((e.channel || 1) - 1) % PORTAL_COLS.length];
+      this.shake['pt:' + e.from] = 1;
+      this.shake['pt:' + e.to] = 1;
+      this.ripple(e.x, e.y, 18, col, 0.45);
+      if (e.x2 != null) this.ripple(e.x2, e.y2, 22, col, 0.55);
     } else if (e.type === 'hit') {
       if (e.mat === 'bell' || e.mat === 'chime') {
         const k = Math.min(1, s * 1.5);
@@ -251,7 +248,11 @@ export class StudioRenderer {
     for (const h of this.harps) for (let k = 0; k < h.rods.length; k++) {
       if (Math.abs(x - h.rods[k]) < 9 && y > h.tops[k] && y < h.bottom) return { what: 'harp', i: k, id: h.r.id, x: h.rods[k], y };
     }
-    for (const p of this.layout.deco.pads) if (Math.abs(x - p.cx) < p.w / 2 + 4 && y > p.top - 8 && y < p.top + p.h + 4) return { what: 'pad', id: p.id, x, y };
+    for (const p of this.layout.deco.pads) {
+      const ang = (p.tilt || 0) * Math.PI / 180, dx = x - p.cx, dy = y - p.top;
+      const lx = dx * Math.cos(-ang) - dy * Math.sin(-ang), ly = dx * Math.sin(-ang) + dy * Math.cos(-ang);
+      if (Math.abs(lx) < p.w / 2 + 6 && ly > -8 && ly < (p.h || 26) + 6) return { what: 'pad', id: p.id, x, y };
+    }
     return null;
   }
 
@@ -267,12 +268,14 @@ export class StudioRenderer {
 
     this.decay(dt);
     this.drawFrame(ctx);
+    this.drawDecos(ctx, t);
     for (const w of this.wires) { ctx.strokeStyle = w.r.def.color === 'teal' ? this.P.teal : this.P.wireBack; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(w.back); }
     this.drawHarps(ctx, t);
     this.drawCoils(ctx, false);
     this.drawProngs(ctx, t, false);
     this.drawSolids(ctx);
     this.drawInstruments(ctx, t);
+    this.drawPortals(ctx, t, opts.build);
     this.drawRotors(ctx, t);
     this.drawLift(ctx);
     this.drawPosts(ctx);
@@ -429,6 +432,8 @@ export class StudioRenderer {
 
   drawSolids(ctx) {
     const P = this.P, d = this.layout.deco;
+    const plateCols = { teal: 'rgba(14,138,156,0.22)', orange: 'rgba(255,106,26,0.22)', lever: 'rgba(245,184,0,0.25)', slate: P.plate };
+    for (const b of d.plates) { roundRect(ctx, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, 4); ctx.fillStyle = plateCols[b.color] || P.plate; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke(); }
     for (const w of d.woods) {
       const k = ((this.shake['wood:' + w.id] || 0) + (this.shake.wood || 0)) * 1.5;
       ctx.save(); ctx.translate(Math.sin(performance.now() / 18) * k, 0);
@@ -454,7 +459,67 @@ export class StudioRenderer {
       ctx.beginPath(); ctx.moveTo(-p.w / 2 + 8, 6); ctx.lineTo(p.w / 2 - 8, 6); ctx.strokeStyle = 'rgba(28,28,30,0.35)'; ctx.lineWidth = 1.6; ctx.stroke();
       ctx.restore();
     }
-    for (const b of d.plates) { roundRect(ctx, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, 4); ctx.fillStyle = P.plate; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke(); }
+  }
+
+  drawDecos(ctx, t) {
+    const P = this.P, list = this.layout.deco.decos || [];
+    for (const g of list) {
+      if (g.kind === 'plaque') {
+        const w = g.w || 150, h = g.h || 46;
+        roundRect(ctx, g.x - w / 2, g.y - h / 2, w, h, 6);
+        ctx.fillStyle = '#e7cfa0'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.stroke();
+        roundRect(ctx, g.x - w / 2 + 4, g.y - h / 2 + 4, w - 8, h - 8, 4);
+        ctx.strokeStyle = 'rgba(28,28,30,0.3)'; ctx.lineWidth = 1; ctx.stroke();
+        for (const [rx, ry] of [[-w / 2 + 9, -h / 2 + 9], [w / 2 - 9, -h / 2 + 9], [-w / 2 + 9, h / 2 - 9], [w / 2 - 9, h / 2 - 9]]) {
+          dot(ctx, g.x + rx, g.y + ry, 2, '#b89444', INK, 0.8);
+        }
+        label(ctx, g.text || 'Kinetic', g.x, g.y + 0.5, Math.min(18, Math.max(11, h * 0.36)), '#2e2412');
+      } else if (g.kind === 'wheel') {
+        const r = g.r || 52, n = g.spokes || 12, ang = t * (g.speed ?? 1.4);
+        const col = g.color === 'orange' ? P.orange : g.color === 'lever' ? P.lever : g.color === 'slate' ? '#6b7280' : P.teal;
+        for (const sg of [1, -1]) {
+          ctx.save(); ctx.translate(g.x, g.y); ctx.rotate(sg * ang);
+          ctx.beginPath(); ctx.arc(0, 0, sg > 0 ? r : r * 0.72, 0, TAU);
+          ctx.strokeStyle = sg > 0 ? col : INK; ctx.lineWidth = 2; ctx.stroke();
+          for (let i = 0; i < n; i++) {
+            const a = (i / n) * TAU, rr = sg > 0 ? r : r * 0.72;
+            ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(rr * Math.cos(a), rr * Math.sin(a));
+            ctx.strokeStyle = sg > 0 ? col : 'rgba(28,28,30,0.55)'; ctx.lineWidth = sg > 0 ? 2 : 1.5; ctx.stroke();
+          }
+          ctx.restore();
+        }
+        dot(ctx, g.x, g.y, 4.5, '#ffffff', INK, 1.5);
+      }
+    }
+  }
+
+  drawPortals(ctx, t, build) {
+    for (const g of this.layout.deco.portals || []) this.drawPortal(ctx, g, t, build);
+  }
+
+  drawPortal(ctx, g, t, build = false) {
+    const r = g.r || 24, ch = g.channel || 1, col = PORTAL_COLS[(ch - 1) % PORTAL_COLS.length];
+    const k = this.shake['pt:' + g.id] || 0, pr = r * (1 + 0.14 * k);
+    ctx.save(); ctx.translate(g.x, g.y);
+    ctx.beginPath(); ctx.arc(0, 0, pr, 0, TAU);
+    ctx.fillStyle = col; ctx.globalAlpha = 0.14 + 0.18 * k; ctx.fill(); ctx.globalAlpha = 1;
+    // spinning outer ring + swirl core
+    ctx.save(); ctx.rotate(t * 2.4 * (g.role === 'out' ? -1 : 1));
+    ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.arc(0, 0, pr, 0, TAU);
+    ctx.strokeStyle = col; ctx.lineWidth = 3.2; ctx.stroke();
+    ctx.setLineDash([4, 6]); ctx.beginPath(); ctx.arc(0, 0, pr * 0.65, 0, TAU);
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+    ctx.restore();
+    ctx.beginPath(); ctx.arc(0, 0, pr, 0, TAU); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke();
+    if (g.role !== 'in' || build) {
+      const a = (g.angle || 0) * Math.PI / 180, d = pr + 13;
+      const ax = Math.cos(a) * d, ay = Math.sin(a) * d;
+      ctx.beginPath(); ctx.moveTo(Math.cos(a) * pr, Math.sin(a) * pr); ctx.lineTo(ax, ay);
+      ctx.strokeStyle = col; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(ax, ay, 3.2, 0, TAU); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1; ctx.stroke();
+    }
+    label(ctx, String(ch), 0, 0.5, Math.max(10, pr * 0.48), col);
+    ctx.restore();
   }
 
   // ---------------------------------------------------------------- pivoting parts
@@ -498,6 +563,29 @@ export class StudioRenderer {
   drawInstrument(ctx, g, t) {
     const P = this.P;
     const kind = g.kind || (g.c ? 'bell' : g.x0 != null ? 'chime' : g.pts ? 'wood' : null);
+    if (kind === 'portal') { this.drawPortal(ctx, g, t, true); return; }
+    if (kind === 'pad') {
+      const k = this.shake['pad:' + g.id] || 0;
+      ctx.save(); ctx.translate(g.cx, g.top); ctx.rotate((g.tilt || 0) * Math.PI / 180);
+      const sq = 1 - k * 0.25;
+      roundRect(ctx, -g.w / 2, 0, g.w, (g.h || 26) * sq, Math.min(10, (g.h || 26) / 2));
+      ctx.fillStyle = P.pad; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-g.w / 2 + 8, 6); ctx.lineTo(g.w / 2 - 8, 6); ctx.strokeStyle = 'rgba(28,28,30,0.35)'; ctx.lineWidth = 1.6; ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    if (kind === 'cymbal') {
+      const k = this.shake[g.id] || 0, wob = k * 1.6 * Math.sin(t * 110);
+      const mx = (g.a[0] + g.b[0]) / 2, my = (g.a[1] + g.b[1]) / 2, ang = Math.atan2(g.b[1] - g.a[1], g.b[0] - g.a[0]);
+      ctx.save(); ctx.translate(mx, my + wob); ctx.rotate(ang);
+      const h = (g.w || 80) / 2, th = g.cymbalKind === 'hat' ? 7 : 5;
+      ctx.beginPath(); ctx.moveTo(-h, 0); ctx.quadraticCurveTo(-h * 0.4, -th, -h * 0.18, -th); ctx.lineTo(-h * 0.14, -th - 6); ctx.quadraticCurveTo(0, -th - 9, h * 0.14, -th - 6); ctx.lineTo(h * 0.18, -th);
+      ctx.quadraticCurveTo(h * 0.4, -th, h, 0); ctx.quadraticCurveTo(0, 3, -h, 0); ctx.closePath();
+      ctx.fillStyle = P.brass; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.stroke();
+      dot(ctx, 0, 0, 3, INK, null);
+      ctx.restore();
+      return;
+    }
     if (kind === 'bell') {
       const [bx, by] = g.c, br = g.r, k = this.shake[g.id] || 0, wob = k * 2.2 * Math.sin(t * 90);
       dot(ctx, bx + wob, by, br, P.bell, INK, 2.2);
@@ -546,9 +634,10 @@ export class StudioRenderer {
         }
       }
       ctx.lineTo(b[0], b[1]);
-      ctx.strokeStyle = INK; ctx.lineWidth = 3.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
-      ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.stroke();
-      for (const q of [a, b]) { dot(ctx, q[0], q[1], 4.5, '#f4f1e8', INK, 1.6); dot(ctx, q[0], q[1], 1.6, INK, null); }
+      if (g.pass) { ctx.strokeStyle = 'rgba(14,138,156,0.45)'; ctx.lineWidth = 6.2; ctx.lineCap = 'round'; ctx.stroke(); }
+      ctx.strokeStyle = INK; ctx.lineWidth = g.pass ? 2.6 : 3.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = g.pass ? 1.5 : 1.8; ctx.stroke();
+      for (const q of [a, b]) { dot(ctx, q[0], q[1], 4.5, g.pass ? '#ccfbf1' : '#f4f1e8', INK, 1.6); dot(ctx, q[0], q[1], 1.6, INK, null); }
     } else if (kind === 'bumper') {
       // a pop bumper from above: rubber skirt, metal ring, coloured cap; it
       // flashes and the ring jumps out when it fires
@@ -589,7 +678,8 @@ export class StudioRenderer {
       const sd = (ball.x - a[0]) * nx + (ball.y - a[1]) * ny, along = ((ball.x - a[0]) * ex + (ball.y - a[1]) * ey) / L;
       const reach = BALL_R + 1.5;
       if (m.side * sd >= reach) continue;
-      const depth = sd - m.side * reach;
+      const raw = sd - m.side * reach;
+      const depth = m.pass ? (m.side > 0 ? Math.max(-10, raw) : Math.min(10, raw)) : raw;
       out.push({ along, p: [a[0] + ex / L * along + nx * depth, a[1] + ey / L * along + ny * depth] });
     }
     return out.sort((u, v) => u.along - v.along);
@@ -606,6 +696,7 @@ export class StudioRenderer {
     };
     const circ = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); ctx.stroke(); };
     for (const s of this.world.solids) if (s.type === 'seg') seg(s.a[0], s.a[1], s.b[0], s.b[1], s.r || 2); else circ(s.c[0], s.c[1], s.r);
+    for (const s of this.world.passStrings || []) seg(s.a[0], s.a[1], s.b[0], s.b[1], s.r || 1);
     for (const r of this.world.rotors) {
       for (const sh of r.shapes) { if (sh.collide === false) continue; if (sh.type === 'seg') seg(sh.wax, sh.way, sh.wbx, sh.wby, sh.r || 2.5); else circ(sh.wx, sh.wy, sh.r); }
       ctx.setLineDash([4 * px, 3 * px]);
@@ -613,6 +704,12 @@ export class StudioRenderer {
       ctx.setLineDash([]);
     }
     for (const f of this.world.funnels) for (const w of f.walls) seg(w[0], w[1], w[2], w[3], 2);
+    if (this.world.real) for (const h of this.world.helices) if (h.solid) {
+      const R = h.coilR + h.R + 2;
+      seg(h.cx - R, h.top + 8, h.cx + (h.lean || 0) - R, h.bottom - 8, 2);
+      seg(h.cx + R, h.top + 8, h.cx + (h.lean || 0) + R, h.bottom - 8, 2);
+    }
+    for (const pt of this.world.portals || []) circ(pt.x, pt.y, pt.r || 24);
     // the rails are paths for the ball's centre: shown as the wire they are
     ctx.strokeStyle = 'rgba(229,57,53,0.5)'; ctx.lineWidth = Math.max(0.8, 1.2 * px);
     for (const r of this.world.rails) { ctx.beginPath(); for (let i = 0; i < r.n; i += 2) { if (i) ctx.lineTo(r.x[i], r.y[i]); else ctx.moveTo(r.x[i], r.y[i]); } ctx.stroke(); }
@@ -713,6 +810,7 @@ export class StudioRenderer {
         ctx.strokeStyle = v.color === 'teal' && !v.wood ? 'rgba(14,138,156,0.45)' : INK; ctx.lineWidth = 1.5; ctx.lineJoin = 'round'; ctx.stroke();
       }
       for (const [a, b, w] of v.bars) { poly(ctx, TP([a, b])); bar(ctx, w, col, 1.2); }
+      for (const h of v.hooks || []) { poly(ctx, TP(h)); bar(ctx, 3.2, col, 1.2); }
       if (v.lip) { poly(ctx, TP(v.lip)); bar(ctx, 3, col, 1); }
       for (const [x, y, rr] of v.discs) { const c = T([x, y]); dot(ctx, c[0], c[1], rr, col, INK, 1.6); }
       dot(ctx, r.px, r.py, 4, '#ffffff', INK, 1.4);
@@ -837,7 +935,8 @@ export class StudioRenderer {
   // ---------------------------------------------------------------- editor overlay
 
   drawGlueAim(ctx, g, px) {
-    const off = g.kind === 'off', col = off ? 'rgba(120,126,138,0.5)' : 'rgba(255,196,0,0.55)';
+    const off = g.kind === 'off', sock = g.kind === 'socket';
+    const col = off ? 'rgba(120,126,138,0.5)' : sock ? 'rgba(16,185,129,0.48)' : 'rgba(255,196,0,0.55)';
     ctx.save();
     ctx.strokeStyle = col; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(10, 14 * px);
     if (off) ctx.setLineDash([12 * px, 10 * px]);
@@ -846,13 +945,21 @@ export class StudioRenderer {
     for (const [x, y, r] of o.circles) { ctx.beginPath(); ctx.arc(x, y, r + 4, 0, TAU); ctx.stroke(); }
     for (const pts of o.polys) { poly(ctx, pts); ctx.closePath(); ctx.stroke(); }
     ctx.restore();
+    if (sock && g.from) {
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(g.from[0], g.from[1]); ctx.lineTo(g.at[0], g.at[1]);
+      ctx.strokeStyle = 'rgba(16,185,129,0.45)'; ctx.lineWidth = 7 * Math.max(1, px); ctx.lineCap = 'round'; ctx.stroke();
+      ctx.strokeStyle = '#6ee7b7'; ctx.lineWidth = 2.4 * Math.max(1, px); ctx.stroke();
+      ctx.restore();
+    }
     const [x, y] = g.at, pulse = 1 + 0.18 * Math.sin(performance.now() / 120);
     ctx.save();
     ctx.setLineDash([4 * px, 3 * px]); ctx.lineWidth = 2 * px;
-    ctx.strokeStyle = off ? '#787e8a' : '#b8860b';
-    ctx.beginPath(); ctx.arc(x, y, 13 * pulse * Math.max(1, px), 0, TAU); ctx.stroke();
+    ctx.strokeStyle = off ? '#787e8a' : sock ? '#10b981' : '#b8860b';
+    ctx.beginPath(); ctx.arc(x, y, (sock ? 15 : 13) * pulse * Math.max(1, px), 0, TAU); ctx.stroke();
     ctx.setLineDash([]);
-    if (g.kind === 'pin') { dot(ctx, x, y, 7, 'rgba(224,176,64,0.8)', INK, 1.6); dot(ctx, x, y, 3, '#fff4cc', null); }
+    if (sock) { dot(ctx, x, y, 7.5 * Math.max(1, px), '#10b981', '#065f46', 1.6); dot(ctx, x, y, 3.2 * Math.max(1, px), '#d1fae5', null); }
+    else if (g.kind === 'pin') { dot(ctx, x, y, 7, 'rgba(224,176,64,0.8)', INK, 1.6); dot(ctx, x, y, 3, '#fff4cc', null); }
     else if (g.kind === 'weld') { roundRect(ctx, x - 9, y - 6, 18, 12, 3); ctx.fillStyle = 'rgba(91,98,112,0.85)'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke(); }
     else if (g.kind === 'mount') { ctx.beginPath(); ctx.moveTo(x - 6, y); ctx.lineTo(x + 6, y); ctx.moveTo(x, y - 6); ctx.lineTo(x, y + 6); ctx.strokeStyle = '#b8860b'; ctx.lineWidth = 2.4; ctx.stroke(); }
     else { ctx.beginPath(); ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); ctx.strokeStyle = '#787e8a'; ctx.lineWidth = 2.4; ctx.stroke(); }
@@ -877,11 +984,34 @@ export class StudioRenderer {
         ctx.restore();
       }
     }
-    // spiral mouths and drops: where balls can come in
+    // spiral top ring indicator: compact opening instead of a big funnel cone
     for (const { h, mouth } of this.coils) if (mouth) {
-      ctx.save(); ctx.setLineDash([6 * px, 5 * px]);
-      ctx.beginPath(); ctx.moveTo(h.cx - h.coilR - 18, h.top - 36); ctx.lineTo(h.cx, h.top + 6); ctx.lineTo(h.cx + h.coilR + 18, h.top - 36);
-      ctx.strokeStyle = 'rgba(16,185,129,0.8)'; ctx.lineWidth = 1.5 * px; ctx.stroke(); ctx.restore();
+      ctx.save(); ctx.setLineDash([4 * px, 4 * px]);
+      ctx.beginPath(); ctx.ellipse(h.cx, h.top, h.coilR + 3, (h.coilR + 3) * 0.28, 0, 0, TAU);
+      ctx.strokeStyle = 'rgba(16,185,129,0.75)'; ctx.lineWidth = 1.4 * px; ctx.stroke(); ctx.restore();
+    }
+    // mounted Ultrahand bonds in build mode
+    for (const m of opts.mountedBonds || []) {
+      ctx.save();
+      if (m.hx != null && Math.hypot(m.x - m.hx, m.y - m.hy) > 3) {
+        ctx.setLineDash([3 * px, 3 * px]);
+        ctx.beginPath(); ctx.moveTo(m.hx, m.hy); ctx.lineTo(m.x, m.y);
+        ctx.strokeStyle = 'rgba(16,185,129,0.7)'; ctx.lineWidth = 1.8 * px; ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      dot(ctx, m.x, m.y, 4.8 * Math.max(1, px), '#10b981', '#065f46', 1.4 * Math.max(1, px));
+      dot(ctx, m.x, m.y, 1.8 * Math.max(1, px), '#d1fae5', null);
+      ctx.restore();
+    }
+    // available Ultrahand sockets when dragging a mountable part
+    for (const s of opts.sockets || []) {
+      const rr = (s.active ? 8 : 5.5) * Math.max(1, px);
+      ctx.save();
+      ctx.beginPath(); ctx.arc(s.x, s.y, rr + 3 * Math.max(1, px), 0, TAU);
+      ctx.fillStyle = s.active ? 'rgba(16,185,129,0.28)' : 'rgba(16,185,129,0.14)'; ctx.fill();
+      dot(ctx, s.x, s.y, rr, s.active ? '#10b981' : '#ecfdf5', '#059669', 1.6 * Math.max(1, px));
+      dot(ctx, s.x, s.y, 2 * Math.max(1, px), '#ffffff', null);
+      ctx.restore();
     }
     // where each placed ball starts
     for (const d of this.layout.balls || []) {
