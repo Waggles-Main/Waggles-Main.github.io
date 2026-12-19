@@ -1849,7 +1849,7 @@ World.prototype.spawnStep = function (dt) {
     if (!clear) continue;
     b.state = 'free'; b.x = sp.x; b.y = sp.y; b.vx = (this.rand() - 0.5) * 12; b.vy = 30; b.still = 0;
     sp.t = sp.every || 1.2;
-    this.events.push({ type: 'spawn', x: sp.x, y: sp.y });
+    this.events.push({ type: 'spawn', id: sp.id, x: sp.x, y: sp.y });
   }
 };
 

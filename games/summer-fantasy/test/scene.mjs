@@ -14,7 +14,9 @@ import {
   newPart, newKit, movePart, flipPart, duplicatePart, canFlip, TYPES, deserialize,
   leverCheck, isReal, rotorAt, strikeHead, migrate, remount,
   mountSockets, packComponent, instantiateComponent, flipTrackSide, isTrackSideFlipped,
+  tabOf, eventPart, fxDefault,
 } from '../js/scene.js';
+import { Sound } from '../js/audio.js';
 import { beatLines, soundRef } from '../js/beat.js';
 
 let fails = 0;
@@ -866,6 +868,73 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   const worst = Math.max(...want.map(([id, tw]) => (got[id] == null ? 1 : Math.abs(got[id] - tw))));
   ok(worst < 0.004, `five pass-through strings on the 16th-note lines at 120 BPM each play within ${(worst * 1000).toFixed(1)} ms of their beat`);
   ok(beatLines({ ...t, beat: { ...t.beat, on: false } }) === null && beatLines({ ...t, parts: [] }) === null, 'no beat lines when it is off, or with nothing to drop a ball');
+}
+
+// ---- 33. three tabs: Physics, Sound and Style
+{
+  const field = (t, label) => TYPES[t].fields.find(f => f.label === label);
+  // every field of every part sits on exactly one of the three tabs
+  let stray = [];
+  for (const t of CATALOG) for (const f of TYPES[t].fields || []) if (!['physics', 'sound', 'style'].includes(tabOf(f, t))) stray.push(t + ':' + (f.label || f.kind));
+  ok(!stray.length, `every field of every part is on the Physics, Sound or Style tab${stray.length ? ' (' + stray.join(', ') + ')' : ''}`);
+  const tabsOf = t => new Set((TYPES[t].fields || []).map(f => tabOf(f, t)));
+  const all3 = CATALOG.filter(t => !['lift', 'drop', 'ball', 'frame', 'plate', 'gate'].includes(t) && !t.startsWith('deco_') && TYPES[t].fields);
+  const missing = all3.filter(t => tabsOf(t).size !== 3);
+  ok(!missing.length, `every part that can be hit has all three tabs (${all3.length} parts${missing.length ? '; missing on ' + missing.join(', ') : ''})`);
+  ok(tabOf(field('bell', 'Size'), 'bell') === 'physics' && tabOf(field('bell', 'Note'), 'bell') === 'sound' && tabOf(field('bell', 'Paint'), 'bell') === 'style'
+    && tabOf(field('pad', 'Tension'), 'pad') === 'sound' && tabOf(field('string', 'Tension'), 'string') === 'physics' && tabOf(field('string', 'Material'), 'string') === 'sound',
+    'size is physics, the note is sound, the paint is style; a drum\'s tension is sound, a string\'s is physics');
+  ok(tabsOf('drop').has('sound') && tabsOf('drop').has('style') && tabsOf('ball').has('style'), 'a drop has a metronome voice and ball styles; a ball has its colour and trail');
+
+  // setting a voice and the look: stored on the part, back to nothing at the defaults
+  const t = { v: 1, name: 't', origin: 'blank', parts: [], balls: 0, minBalls: 0 };
+  const bell = newPart(t, 'bell', 500, 400), pad = newPart(t, 'pad', 700, 400), tr = newPart(t, 'track', 300, 200), drop = newPart(t, 'drop', 500, 100);
+  field('bell', 'Sounds like').set(bell, 'piano'); field('bell', 'Plays').set(bell, 60); field('bell', 'Volume').set(bell, 0.5);
+  field('pad', 'Sounds like').set(pad, 'snare');
+  field('track', 'Custom colour').set(tr, '#22c55e'); field('track', 'Hit effect').set(tr, 'confetti');
+  field('bell', 'Hit effect').set(bell, 'sparks'); field('bell', 'Glow when hit').set(bell, 'on');
+  field('drop', 'Ball colour').set(drop, '#a855f7'); field('drop', 'Trail').set(drop, 'glow');
+  ok(canon(bell.voice) === canon({ name: 'piano', note: 60, vol: 0.5 }) && bell.fx === undefined && canon(tr.fx) === canon({ color: '#22c55e', burst: 'confetti' }),
+    'a voice is stored on its part; a look left at the defaults stores nothing');
+  field('bell', 'Sounds like').set(bell, 'natural'); field('bell', 'Volume').set(bell, 1);
+  ok(canon(bell.voice) === canon({ note: 60 }) && (field('bell', 'Sounds like').set(bell, 'piano'), true), 'back to its own sound clears the voice name');
+  const back = deserialize(JSON.stringify(t));
+  ok(canon(back.parts.map(p => [p.voice, p.fx])) === canon(t.parts.map(p => [p.voice, p.fx])), 'voices and looks survive a save and load');
+  const C2 = compile(t);
+  ok(C2.voices[bell.id].name === 'piano' && C2.voices[pad.id].name === 'snare' && C2.fx[bell.id].glow && C2.fx[tr.id].burst === 'confetti' && !C2.fx[tr.id].glow
+    && C2.fx[drop.id].trail === 'glow' && C2.owner[tr.id] === tr.id, 'the compiled machine carries each part\'s voice and look, and who owns each rail');
+  ok(fxDefault(bell).glow && fxDefault(bell).burst === 'sparks' && !fxDefault(tr).glow && fxDefault(tr).burst === 'none', 'struck instruments glow and spark by default; track does not');
+
+  // a voice changes the sound, never the physics
+  const run = withLooks => {
+    const s = { v: 1, name: 't', origin: 'blank', parts: [], balls: 0, minBalls: 0 };
+    const b = newPart(s, 'bell', 500, 420), p = newPart(s, 'pad', 900, 600); newPart(s, 'drop', 490, 100).every = 0.7; newPart(s, 'drop', 900, 100).every = 0.9;
+    if (withLooks) { b.voice = { name: 'marimba', note: 64 }; p.voice = { name: 'kick' }; b.fx = { color: '#ec4899', burst: 'confetti' }; }
+    const w = new World(compile(s), { seed: 5 }); w.populate(3);
+    const ev = [];
+    for (let k = 0; k < 4 / DT; k++) { w.step(DT); for (const e of w.events) ev.push(e); w.events.length = 0; }
+    return { w, ev, s, b, p };
+  };
+  const A = run(false), Bv = run(true);
+  ok(canon(A.w.balls.map(b => [b.x.toFixed(6), b.y.toFixed(6)])) === canon(Bv.w.balls.map(b => [b.x.toFixed(6), b.y.toFixed(6)])), 'a voice and a look leave every ball exactly where it would have been');
+
+  // the sound engine plays the voice instead of the part's own sound
+  const snd = new Sound(); Object.defineProperty(snd, 'live', { get: () => true });
+  const played = [], natural = [];
+  snd.voice = (name, note, x, y, v) => played.push({ name, note, v });
+  snd.event = e => natural.push({ e, scale: snd.scale });
+  const Cv = compile(Bv.s);
+  for (const e of Bv.ev) { const id = eventPart(e, Cv.owner), V = id && Cv.voices[id]; if (V) snd.voiced(e, V, id); else snd.event(e); }
+  const bellHits = Bv.ev.filter(e => e.type === 'hit' && e.mat === 'bell').length, padHits = Bv.ev.filter(e => e.type === 'hit' && eventPart(e, Cv.owner) === Bv.p.id).length;
+  const mar = played.filter(q => q.name === 'marimba'), kick = played.filter(q => q.name === 'kick');
+  ok(bellHits > 0 && mar.length === bellHits && mar.every(q => q.note === 64) && kick.length === padHits && padHits > 0 && !natural.some(n => n.e.type === 'hit' && (n.e.mat === 'bell')),
+    `a bell set to marimba plays marimba E4 on all ${bellHits} hits, a pad set to kick drum kicks on all ${padHits}, and the bell's own ring never sounds`);
+  played.length = 0; natural.length = 0;
+  for (const e of Bv.ev.filter(e => e.type === 'hit' && e.mat === 'bell')) snd.voiced(e, { name: 'silent' }, Bv.b.id);
+  for (const e of Bv.ev.filter(e => e.type === 'hit' && e.mat === 'bell').slice(0, 3)) snd.voiced(e, { vol: 0.4 }, Bv.b.id);
+  ok(played.length === 0 && natural.length === 3 && natural.every(n => n.scale === 0.4) && snd.scale === 1, 'silent mutes a part; its own sound at a lower volume plays quieter, and the volume is put back after');
+  const sp = Bv.ev.find(e => e.type === 'spawn');
+  ok(sp && Bv.s.parts.some(q => q.type === 'drop' && q.id === eventPart(sp, Cv.owner)), 'a ball let go says which drop let it go, so the drop can tick like a metronome');
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nPASS');

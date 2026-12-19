@@ -125,7 +125,7 @@ export class Sound {
 
   out(x, y, gain, wet = 1) {
     const ctx = this.ctx, { pan, g } = this.place(x ?? 868, y ?? 580);
-    const gn = ctx.createGain(); gn.gain.value = gain * g;
+    const gn = ctx.createGain(); gn.gain.value = gain * g * (this.scale ?? 1);
     let node = gn;
     if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = pan; gn.connect(p); node = p; }
     node.connect(this.dry);
@@ -475,6 +475,97 @@ export class Sound {
       case 'gate': this.clunk(e.x, e.y, 0.4); break;
       case 'exit': this.tick(e.x, e.y, 0.3, 2400, 'exit'); break;
       case 'click': this.tick(e.x, e.y, Math.min(0.5, 0.15 + v / 8), 3400, 'click:' + e.id); break;
+    }
+  }
+
+  // ------------------------------------------------------------ voices
+
+  // a part with a voice: it sounds like that, whatever it is made of. A part
+  // set to its own sound only has its volume changed
+  voiced(e, V, id) {
+    if (!this.live || this.paused) return;
+    if (V.name === 'silent') return;
+    const vol = V.vol ?? 1;
+    const vel = e.type === 'limit' ? (e.struck ? null : Math.min(1, e.speed / 3))
+      : e.type === 'spawn' ? 0.55 : e.type === 'portal' ? 0.65 : e.type === 'flip' ? (e.up ? 0.6 : null)
+      : ['hit', 'land', 'kick', 'catch', 'click', 'twang'].includes(e.type) ? Math.min(1, (e.speed || 300) / 800) : undefined;
+    if (!V.name || V.name === 'natural' || vel === undefined) {
+      this.scale = vol; try { this.event(e); } finally { this.scale = 1; }
+      return;
+    }
+    if (vel === null) return;
+    const x = e.x ?? e.x2 ?? (e.rotor && e.rotor.px) ?? 0, y = e.y ?? e.y2 ?? (e.rotor && e.rotor.py) ?? 0;
+    this.scale = vol;
+    try { this.voice(V.name, V.note ?? 72, x, y, vel, 'v:' + id); } finally { this.scale = 1; }
+  }
+
+  voice(name, note, x, y, v, key = 'v:' + name + note) {
+    if (!this.live || name === 'silent') return;
+    if (!this.allow(key, 0.045)) return;
+    const f = midi(note), a = Math.min(1, 0.25 + v);
+    // low notes ring longer, high ones shorter
+    const k = Math.min(1.6, Math.max(0.35, Math.sqrt(330 / f)));
+    const P = list => list.map(([r, g, tau]) => [r, g, tau * k]);
+    switch (name) {
+      case 'piano':
+        this.modal(x, y, f, P([[1, 1, 1.1], [2.002, 0.5, 0.7], [3.005, 0.28, 0.45], [4.01, 0.16, 0.3], [5.02, 0.09, 0.2], [6.04, 0.05, 0.14]]), 0.15 * a,
+          { attack: 0.002, wet: 0.55, tick: { f: 2400, q: 0.8, dur: 0.012, a: 0.25 } });
+        break;
+      case 'marimba':
+        this.modal(x, y, f, P([[1, 1, 0.55], [3.93, 0.22, 0.09], [9.2, 0.05, 0.03]]), 0.24 * a, { attack: 0.003, wet: 0.5, tick: { f: 1600, q: 1, dur: 0.01, a: 0.2 } });
+        break;
+      case 'xylo':
+        this.modal(x, y, f, P([[1, 1, 0.22], [3, 0.45, 0.08], [6.1, 0.15, 0.04]]), 0.2 * a, { attack: 0.001, wet: 0.45, tick: { f: 5200, q: 1.2, dur: 0.008, a: 0.3 } });
+        break;
+      case 'glock':
+        this.modal(x, y, f, P([[1, 1, 1.4], [2.76, 0.32, 0.6], [5.4, 0.16, 0.3], [8.93, 0.07, 0.15]]), 0.12 * a, { attack: 0.001, wet: 0.7, tick: { f: 7000, q: 1.5, dur: 0.006, a: 0.3 } });
+        break;
+      case 'kalimba':
+        this.modal(x, y, f, P([[1, 1, 0.85], [5.92, 0.22, 0.07], [2.01, 0.07, 0.4]]), 0.2 * a, { attack: 0.001, wet: 0.55, tick: { f: 3000, q: 2, dur: 0.008, a: 0.3 } });
+        break;
+      case 'steeldrum':
+        this.modal(x, y, f, P([[1, 1, 0.7], [2, 0.6, 0.5], [3, 0.32, 0.3], [4.02, 0.18, 0.2], [5.03, 0.08, 0.12]]), 0.13 * a, { attack: 0.004, wet: 0.55 });
+        break;
+      case 'bell': this.bell(note, x, y, v, key); break;
+      case 'pluck': this.string(note, x, y, v, { color: 'nylon' }, key); break;
+      case 'wood': this.wood(x, y, v, Math.max(250, Math.min(2200, f)), key); break;
+      case 'tom': this.drum(x, y, v, { hz: Math.max(60, Math.min(420, f)), size: 80 }, key); break;
+      case 'snare': this.drum(x, y, v, { hz: 190, snare: true, size: 60 }, key); break;
+      case 'kick': this.synth(x, y, 'sine', 150, 0.5 * a, 0.14, { to: 42, glide: 0.09, click: 0.35 }); break;
+      case 'hat': this.noiseBurst(x, y, 8500, 0.7, 0.05 + 0.03 * v, 0.28 * a, 0.15, 'highpass'); break;
+      case 'clap': this.clap(x, y, a); break;
+      case 'blip': this.synth(x, y, 'square', f, 0.07 * a, 0.09, { lowpass: f * 5 }); break;
+      default: this.tick(x, y, v, 2000, key);
+    }
+  }
+
+  // one oscillator with a fast attack and a decay, its pitch gliding if asked
+  synth(x, y, type, f, amp, tau, o = {}) {
+    const ctx = this.ctx, t = ctx.currentTime + 0.002;
+    const note = this.begin('music', x, y, amp, o.wet ?? 0.35);
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(f, t);
+    if (o.to) osc.frequency.exponentialRampToValueAtTime(o.to, t + (o.glide || 0.1));
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + 0.002); g.gain.setTargetAtTime(0, t + 0.004, tau);
+    let head = osc;
+    if (o.lowpass) { const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = o.lowpass; osc.connect(lp); head = lp; }
+    head.connect(g); g.connect(note.gn);
+    const stop = t + 0.01 + tau * 6;
+    osc.start(t); osc.stop(stop); note.srcs.push(osc); note.end = Math.max(note.end, stop);
+    if (o.click) this.noiseBurst(x, y, 3500, 1, 0.006, amp * o.click, 0.1, 'bandpass', note);
+  }
+
+  // a hand clap: three quick bursts of filtered noise and a short tail
+  clap(x, y, a) {
+    const ctx = this.ctx, t = ctx.currentTime + 0.002;
+    const note = this.begin('fx', x, y, 0.32 * a, 0.4);
+    for (const [dt, dur] of [[0, 0.012], [0.011, 0.012], [0.022, 0.012], [0.033, 0.14]]) {
+      const src = ctx.createBufferSource(); src.buffer = this.noise;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1150; bp.Q.value = 1.1;
+      const g = ctx.createGain(); g.gain.setValueAtTime(1, t + dt); g.gain.exponentialRampToValueAtTime(0.0001, t + dt + dur);
+      src.connect(bp); bp.connect(g); g.connect(note.gn);
+      src.start(t + dt, Math.random()); src.stop(t + dt + dur + 0.02);
+      note.srcs.push(src); note.end = Math.max(note.end, t + dt + dur + 0.02);
     }
   }
 

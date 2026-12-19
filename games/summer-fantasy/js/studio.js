@@ -3,7 +3,7 @@
 // objects, so it needs nothing specific to Summer Fantasy.
 
 import { BALL_R } from './engine.js';
-import { noteName } from './scene.js';
+import { noteName, SWATCHES, PITCHED, VOICES } from './scene.js';
 
 const TAU = Math.PI * 2;
 const INK = '#1c1c1e';
@@ -55,6 +55,22 @@ function label(ctx, text, x, y, size, color = INK) {
 }
 const STRING_COL = { steel: '#9aa3ad', brass: '#c99a3b', nylon: '#e9dfc4' };
 const PORTAL_COLS = ['#0e8a9c', '#ff6a1a', '#8b5cf6', '#10b981', '#ec4899', '#f59e0b'];
+// the glow a struck part gives off when it has no colour of its own
+const GLOW_COL = { bell: '#ffc83d', chime: '#f5b400', drum: '#ff7a2f', cymbal: '#f0b429', string: '#38bdf8', pad: '#ff8a3d', wood: '#d9822b', bumper: '#22d3ee', band: '#ff5a36', wire: '#ffd166' };
+const VOICE_NAME = Object.fromEntries(VOICES);
+const MAX_SPARKS = 500;
+const nn = n => (n == null ? null : noteName(n));
+// a colour, lightened toward white by k (0 to 1)
+function lighten(hex, k) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return hex;
+  const n = parseInt(m[1], 16), f = c => Math.round(c + (255 - c) * k);
+  return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
+}
+function rgba(hex, a) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
 const hzName = hz => noteName(Math.round(69 + 12 * Math.log2(hz / 440)));
 const segNear = (x, y, a, b) => {
   const ex = b[0] - a[0], ey = b[1] - a[1], L2 = ex * ex + ey * ey || 1;
@@ -78,6 +94,7 @@ export class StudioRenderer {
     this.P = STUDIO_PALETTES.summer;
     this.paletteName = 'summer';
     this.ripples = []; this.floaters = [];
+    this.glows = []; this.sparks = []; this.lastBurst = {};
     this.trails = new WeakMap();
     this.setWorld(world, layout);
   }
@@ -88,6 +105,7 @@ export class StudioRenderer {
   setWorld(world, layout) {
     const old = this.shake;
     this.world = world; this.layout = layout;
+    this.fxs = layout.fx || {}; this.owner = layout.owner || {}; this.voices = layout.voices || {};
     this.shake = old || {};
     this.harpAmp = this.harpAmp || {};
     this.prongAmp = {};
@@ -147,12 +165,147 @@ export class StudioRenderer {
     }
   }
 
+  // the part a rail, body, coil or funnel belongs to, and the colour it was given
+  own(id) { return this.owner[id] || id; }
+  tint(id, def) { const f = this.fxs[this.own(id)]; return (f && f.color) || def; }
+  // the note written on an instrument: the one it plays, if it was given another voice
+  noteOn(id, note) {
+    const V = this.voices[this.own(id)];
+    if (V && V.name && V.name !== 'natural') return PITCHED.has(V.name) ? noteName(V.note ?? 72) : null;
+    return note == null ? null : noteName(note);
+  }
+
+  // where a fixed instrument sits, to light the whole of it when it is struck
+  centreOf(pid) {
+    const D = this.layout.deco;
+    for (const g of D.bells) if (g.id === pid) return [g.c[0], g.c[1], g.r + 22];
+    for (const g of D.bumpers || []) if (g.id === pid) return [g.c[0], g.c[1], g.r + 22];
+    for (const g of D.chimes) if (g.id === pid) return [(g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2, (g.y1 - g.y0) / 2 + 14];
+    for (const g of D.pads) if (g.id === pid) return [g.cx, g.top + (g.h || 20) / 2, g.w / 2 + 14];
+    return null;
+  }
+
+  // ---------------------------------------------------------------- hit effects
+
+  // a part with its glow or hit effect on lights up and throws particles
+  juice(e, pid) {
+    const f = pid && this.fxs[pid];
+    if (!f || (!f.glow && (!f.burst || f.burst === 'none'))) return;
+    if (!['hit', 'land', 'catch', 'portal', 'limit', 'tap', 'kick', 'spawn'].includes(e.type)) return;
+    if (e.type === 'limit' && e.struck) return;
+    let x = e.x ?? e.x2, y = e.y ?? e.y2;
+    if (x == null && e.rotor) { x = e.rotor.px; y = e.rotor.py; }
+    if (x == null || !isFinite(x)) return;
+    const sp = e.type === 'tap' ? 700 : e.type === 'limit' ? e.speed * 300 : e.type === 'spawn' ? 300 : (e.speed || 300);
+    if (sp < 60) return;
+    const now = performance.now();
+    if (now - (this.lastBurst[pid] || 0) < 70) return;
+    this.lastBurst[pid] = now;
+    const k = Math.min(1, sp / 900), color = f.color || GLOW_COL[e.mat] || '#ffb020';
+    if (f.glow) {
+      const c = this.centreOf(pid);
+      if (this.glows.length < 60) this.glows.push(c ? { x: c[0], y: c[1], r: c[2] + 18 * k, color, t: 0, life: 0.55 + 0.35 * k }
+        : { x, y, r: 26 + 22 * k, color, t: 0, life: 0.45 + 0.3 * k });
+    }
+    if (f.burst && f.burst !== 'none') this.burst(f.burst, x, y, color, k);
+  }
+
+  burst(kind, x, y, color, k) {
+    const S = this.sparks, room = MAX_SPARKS - S.length;
+    if (room <= 0) return;
+    const R = Math.random;
+    if (kind === 'sparks') {
+      const n = Math.min(room, Math.round(8 + 12 * k));
+      for (let i = 0; i < n; i++) {
+        const a = -Math.PI / 2 + (R() - 0.5) * Math.PI * 1.7, v = 140 + R() * 380 * (0.4 + k);
+        S.push({ kind, x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 0.3 + R() * 0.35, w: 1.4 + R() * 1.4, color: i % 3 ? color : lighten(color, 0.7) });
+      }
+    } else if (kind === 'confetti') {
+      const n = Math.min(room, Math.round(10 + 10 * k));
+      for (let i = 0; i < n; i++) {
+        const a = -Math.PI / 2 + (R() - 0.5) * 1.9, v = 160 + R() * 320 * (0.5 + k);
+        S.push({ kind, x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: 1 + R() * 0.7, rot: R() * TAU, spin: (R() - 0.5) * 18,
+          w: 4 + R() * 3, h: 6 + R() * 4, color: i % 4 ? SWATCHES[(R() * 9) | 0] : color });
+      }
+    } else if (kind === 'rings') {
+      for (let i = 0; i < 3 && i < room; i++) S.push({ kind, x, y, t: -0.07 * i, life: 0.55, r0: 8 + 4 * i, grow: 34 + 26 * k, color: i ? lighten(color, 0.35 * i) : color });
+    } else if (kind === 'notes') {
+      const n = Math.min(room, 1 + Math.round(2 * k));
+      for (let i = 0; i < n; i++) S.push({ kind, x: x + (R() - 0.5) * 16, y, vx: (R() - 0.5) * 40, vy: -70 - R() * 50, t: 0, life: 1.1 + R() * 0.4,
+        size: 15 + R() * 6, sway: R() * TAU, glyph: ['\u266A', '\u266B', '\u2669', '\u266C'][(R() * 4) | 0], color });
+    }
+  }
+
+  // glows sit behind the parts: a soft halo of light round what was struck
+  drawGlows(ctx, dt) {
+    const step = dt || 1 / 60;
+    for (let i = this.glows.length - 1; i >= 0; i--) {
+      const g = this.glows[i]; g.t += step;
+      const k = g.t / g.life; if (k >= 1) { this.glows.splice(i, 1); continue; }
+      const a = (1 - k) * (1 - k), r = g.r * (1 + 0.35 * k);
+      const gr = ctx.createRadialGradient(g.x, g.y, 0, g.x, g.y, r);
+      gr.addColorStop(0, rgba(g.color, 0.75 * a)); gr.addColorStop(0.45, rgba(g.color, 0.38 * a)); gr.addColorStop(1, rgba(g.color, 0));
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(g.x, g.y, r, 0, TAU); ctx.fill();
+    }
+  }
+
+  drawSparks(ctx, dt) {
+    const step = dt || 1 / 60, S = this.sparks;
+    let w = 0;
+    for (let i = 0; i < S.length; i++) {
+      const p = S[i]; p.t += step;
+      if (p.t >= p.life) continue;
+      S[w++] = p;
+      if (p.t < 0) continue;
+      const k = p.t / p.life;
+      if (p.kind === 'sparks') {
+        p.vy += 900 * step; p.vx *= 1 - 1.5 * step; p.x += p.vx * step; p.y += p.vy * step;
+        const len = 0.028;
+        ctx.globalAlpha = 1 - k; ctx.strokeStyle = p.color; ctx.lineWidth = p.w * (1 - 0.5 * k); ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * len, p.y - p.vy * len); ctx.stroke();
+      } else if (p.kind === 'confetti') {
+        p.vy += 620 * step; p.vx *= 1 - 2.2 * step; p.vy *= 1 - 1.6 * step; p.x += p.vx * step; p.y += p.vy * step; p.rot += p.spin * step;
+        ctx.globalAlpha = Math.min(1, 3 * (1 - k));
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.scale(1, Math.abs(Math.cos(p.rot * 1.7)) * 0.8 + 0.2);
+        ctx.fillStyle = p.color; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore();
+      } else if (p.kind === 'rings') {
+        ctx.globalAlpha = 0.85 * (1 - k); ctx.strokeStyle = p.color; ctx.lineWidth = 3 * (1 - k) + 0.8;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r0 + p.grow * Math.sqrt(k), 0, TAU); ctx.stroke();
+      } else if (p.kind === 'notes') {
+        p.x += (p.vx + Math.sin(p.sway + p.t * 6) * 30) * step; p.y += p.vy * step; p.vy *= 1 - 0.8 * step;
+        ctx.globalAlpha = Math.min(1, 3 * (1 - k), 4 * p.t / p.life + 0.2);
+        ctx.font = `700 ${p.size}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.strokeText(p.glyph, p.x, p.y);
+        ctx.fillStyle = p.color; ctx.fillText(p.glyph, p.x, p.y);
+      }
+    }
+    S.length = w;
+    ctx.globalAlpha = 1;
+  }
+
   // ---------------------------------------------------------------- events
 
   ripple(x, y, r, color, life = 0.7) { if (this.ripples.length < 40) this.ripples.push({ x, y, r, color, t: 0, life }); }
-  floater(x, y, text, color = INK) { if (this.floaters.length < 30) this.floaters.push({ x, y, text, color, t: 0 }); }
+  floater(x, y, text, color = INK) { if (text && !/NaN|undefined/.test(text) && this.floaters.length < 30) this.floaters.push({ x, y, text, color, t: 0 }); }
 
-  event(e) {
+  event(e, pid) {
+    if (pid) {
+      this.juice(e, pid);
+      // a part playing another instrument shows what it plays
+      const V = this.voices[pid];
+      if (V && V.name && V.name !== 'natural') {
+        if (V.name === 'silent') return;
+        const x = e.x ?? e.x2 ?? (e.rotor && e.rotor.px), y = e.y ?? e.y2 ?? (e.rotor && e.rotor.py);
+        if (e.type === 'limit' && e.struck) return;
+        if (['hit', 'tap', 'limit', 'land', 'kick', 'spawn', 'portal', 'catch'].includes(e.type) && x != null) {
+          const label = PITCHED.has(V.name) ? noteName(V.note ?? 72) : VOICE_NAME[V.name];
+          const now = performance.now(), key = 'vf:' + pid;
+          if (now - (this.lastBurst[key] || 0) > 90) { this.lastBurst[key] = now; this.floater(x, y - 26, label, (this.fxs[pid] && this.fxs[pid].color) || '#4b5563'); }
+          e = { ...e, note: null, voiced: true };
+          if (e.type === 'tap') return;
+        }
+      }
+    }
     const s = Math.min(1, (e.speed || 300) / 900);
     const P = this.P;
     if (e.type === 'limit') {
@@ -162,13 +315,13 @@ export class StudioRenderer {
       if (snd.kind === 'bell' && r.def.bell) {
         const [x, y] = r.def.bell.c;
         this.shake[r.id] = Math.max(this.shake[r.id] || 0, k);
-        this.ripple(x, y, r.def.bell.r, P.bellRim); this.floater(x, y - r.def.bell.r - 10, noteName(snd.note));
+        this.ripple(x, y, r.def.bell.r, P.bellRim); if (!e.voiced) this.floater(x, y - r.def.bell.r - 10, noteName(snd.note));
       } else if (snd.kind === 'wood' && snd.at) {
         this.ripple(snd.at[0], snd.at[1], 16, P.wood, 0.45);
       } else if (snd.kind === 'chime' && r.def.chime) {
         const c = r.def.chime;
         this.shake[r.id] = Math.max(this.shake[r.id] || 0, k);
-        this.ripple((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2, 30, P.brass); this.floater((c.x0 + c.x1) / 2, c.y0 - 16, noteName(snd.note));
+        this.ripple((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2, 30, P.brass); if (!e.voiced) this.floater((c.x0 + c.x1) / 2, c.y0 - 16, noteName(snd.note));
       }
     } else if (e.type === 'harp') {
       for (const h of this.harps) if (h.rods[e.i] === e.x) {
@@ -187,21 +340,21 @@ export class StudioRenderer {
       if (e.mat === 'bell' || e.mat === 'chime') {
         const k = Math.min(1, s * 1.5);
         this.shake[e.id] = Math.max(this.shake[e.id] || 0, k);
-        this.ripple(e.x, e.y, 26, e.mat === 'bell' ? P.bellRim : P.brass, 0.6); this.floater(e.x, e.y - 24, noteName(e.note));
+        this.ripple(e.x, e.y, 26, e.mat === 'bell' ? P.bellRim : P.brass, 0.6); this.floater(e.x, e.y - 24, nn(e.note));
       }
       if (e.mat === 'wood') { const key = 'wood:' + e.id; this.shake[key] = Math.max(this.shake[key] || 0, s); this.ripple(e.x, e.y, 18, P.wood, 0.5); }
       if (e.mat === 'drum') {
         this.shake[e.id] = Math.max(this.shake[e.id] || 0, Math.min(1, s * 1.4));
         this.ripple(e.x, e.y, 30, P.orange, 0.55);
-        if (e.snd && e.snd.hz) this.floater(e.x, e.y - 30, hzName(e.snd.hz), P.orange);
+        if (e.snd && e.snd.hz && !e.voiced) this.floater(e.x, e.y - 30, hzName(e.snd.hz), P.orange);
       }
       if (e.mat === 'rim') this.ripple(e.x, e.y, 14, INK, 0.35);
-      if (e.mat === 'bumper') { this.shake['kick:' + e.id] = Math.max(this.shake['kick:' + e.id] || 0, s); this.ripple(e.x, e.y, 22, P.teal, 0.5); if (e.note != null) this.floater(e.x, e.y - 30, noteName(e.note), P.teal); }
+      if (e.mat === 'bumper') { this.shake['kick:' + e.id] = Math.max(this.shake['kick:' + e.id] || 0, s); this.ripple(e.x, e.y, 22, P.teal, 0.5); if (e.note != null) this.floater(e.x, e.y - 30, nn(e.note), P.teal); }
       if (e.mat === 'band') { this.shake['kick:' + e.id] = Math.max(this.shake['kick:' + e.id] || 0, s * 0.6); this.ripple(e.x, e.y, 20, '#c2410c', 0.45); }
-      if (e.mat === 'cymbal') { this.shake[e.id] = Math.max(this.shake[e.id] || 0, Math.min(1, s * 1.5)); this.ripple(e.x, e.y, 40, P.brass, 0.9); this.floater(e.x, e.y - 26, (e.snd && e.snd.kind) || 'crash', '#8a6d12'); }
+      if (e.mat === 'cymbal') { this.shake[e.id] = Math.max(this.shake[e.id] || 0, Math.min(1, s * 1.5)); this.ripple(e.x, e.y, 40, P.brass, 0.9); if (!e.voiced) this.floater(e.x, e.y - 26, (e.snd && e.snd.kind) || 'crash', '#8a6d12'); }
       if (e.mat === 'string') {
         this.shake['str:' + e.id] = Math.max(this.shake['str:' + e.id] || 0, Math.min(1, s * 1.3));
-        this.ripple(e.x, e.y, 22, '#8a93a1', 0.6); if (e.note != null) this.floater(e.x, e.y - 26, noteName(e.note), '#4b5563');
+        this.ripple(e.x, e.y, 22, '#8a93a1', 0.6); if (e.note != null) this.floater(e.x, e.y - 26, nn(e.note), '#4b5563');
       }
       if (e.mat === 'pad') { const p = this.padAt(e.x, e.y); if (p) this.shake['pad:' + p.id] = Math.max(this.shake['pad:' + p.id] || 0, s); this.ripple(e.x, e.y, 20, P.pad, 0.5); }
     } else if (e.type === 'kick') {
@@ -212,7 +365,7 @@ export class StudioRenderer {
     } else if (e.type === 'tap') {
       if (e.what === 'bell' || e.what === 'chime') {
         this.shake[e.id] = 1;
-        this.ripple(e.x, e.y, 34, e.what === 'bell' ? P.bellRim : P.brass); this.floater(e.x, e.y - 40, noteName(e.note));
+        this.ripple(e.x, e.y, 34, e.what === 'bell' ? P.bellRim : P.brass); this.floater(e.x, e.y - 40, nn(e.note));
       } else if (e.what === 'harp') {
         const a = this.harpAmp[e.id]; if (a) a[e.i] = 4;
         this.floater(e.x, e.y - 20, noteName(harpNote(e.i)), P.teal);
@@ -270,7 +423,13 @@ export class StudioRenderer {
     this.decay(dt);
     this.drawFrame(ctx);
     this.drawDecos(ctx, t);
-    for (const w of this.wires) { ctx.strokeStyle = w.r.def.color === 'teal' ? this.P.teal : this.P.wireBack; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(w.back); }
+    this.drawGlows(ctx, dt);
+    for (const w of this.wires) {
+      const c = this.tint(w.r.id, null);
+      ctx.globalAlpha = c ? 0.55 : 1;
+      ctx.strokeStyle = c || (w.r.def.color === 'teal' ? this.P.teal : this.P.wireBack); ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(w.back);
+      ctx.globalAlpha = 1;
+    }
     this.drawHarps(ctx, t);
     this.drawCoils(ctx, false);
     this.drawProngs(ctx, t, false);
@@ -282,11 +441,12 @@ export class StudioRenderer {
     this.drawPosts(ctx);
     this.drawDrops(ctx);
     this.drawBalls(ctx, view, opts, dt);
-    for (const w of this.wires) { ctx.strokeStyle = w.r.def.color === 'teal' ? this.P.teal : this.P.wire; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.stroke(w.front); }
+    for (const w of this.wires) { ctx.strokeStyle = this.tint(w.r.id, w.r.def.color === 'teal' ? this.P.teal : this.P.wire); ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.stroke(w.front); }
     this.drawEnds(ctx, opts.build);
     this.drawCoils(ctx, true);
     this.drawProngs(ctx, t, true);
     if (this.showBounds) this.drawBounds(ctx, 1 / s);
+    this.drawSparks(ctx, dt);
     this.drawEffects(ctx, dt);
     if (opts.build) this.drawEditor(ctx, view, opts);
     if (opts.overlay) opts.overlay(ctx);
@@ -434,17 +594,17 @@ export class StudioRenderer {
       for (let k = 0; k < h.rods.length; k++) {
         const x = h.rods[k], top = h.tops[k], wob = amp[k] * Math.sin(t * (70 + k * 9));
         ctx.beginPath(); ctx.moveTo(x, h.bottom); ctx.quadraticCurveTo(x + wob * 0.9, (top + h.bottom) / 2, x + wob, top);
-        bar(ctx, 3.4, P.teal, 1.2);
-        dot(ctx, x + wob, top, 3, P.teal, INK, 1.2);
+        bar(ctx, 3.4, this.tint(h.r.id, P.teal), 1.2);
+        dot(ctx, x + wob, top, 3, this.tint(h.r.id, P.teal), INK, 1.2);
       }
-      if (h.x0 != null) { roundRect(ctx, h.x0, h.bottom - 6, h.x1 - h.x0, 12, 6); ctx.fillStyle = P.teal; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke(); }
+      if (h.x0 != null) { roundRect(ctx, h.x0, h.bottom - 6, h.x1 - h.x0, 12, 6); ctx.fillStyle = this.tint(h.r.id, P.teal); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke(); }
     }
   }
 
   drawCoils(ctx, front) {
     const P = this.P;
     for (const { h, runs, mouth } of this.coils) {
-      const c = h.color === 'teal' ? P.teal : h.color === 'whisk' ? P.orange : P.wire;
+      const c = this.tint(h.id, h.color === 'teal' ? P.teal : h.color === 'whisk' ? P.orange : P.wire);
       for (const run of runs) {
         if (run.front !== front || run.pts.length < 2) continue;
         poly(ctx, run.pts);
@@ -468,21 +628,21 @@ export class StudioRenderer {
         const ex = p.tx + p.nx * w, ey = p.ty + p.ny * w;
         const mx = (p.bx + ex) / 2 + p.nx * w * 0.4, my = (p.by + ey) / 2 + p.ny * w * 0.4;
         ctx.beginPath(); ctx.moveTo(p.bx, p.by); ctx.quadraticCurveTo(mx, my, ex, ey);
-        bar(ctx, 2.6, P.orange, 1);
+        bar(ctx, 2.6, this.tint(f.id, P.orange), 1);
       }
-      if (front) { ctx.beginPath(); ctx.ellipse(f.base[0], f.base[1], 13, 4.5, 0, 0, TAU); bar(ctx, 3, P.orange, 1.2); }
+      if (front) { ctx.beginPath(); ctx.ellipse(f.base[0], f.base[1], 13, 4.5, 0, 0, TAU); bar(ctx, 3, this.tint(f.id, P.orange), 1.2); }
     }
   }
 
   drawSolids(ctx) {
     const P = this.P, d = this.layout.deco;
     const plateCols = { teal: 'rgba(14,138,156,0.22)', orange: 'rgba(255,106,26,0.22)', lever: 'rgba(245,184,0,0.25)', slate: P.plate };
-    for (const b of d.plates) { roundRect(ctx, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, 4); ctx.fillStyle = plateCols[b.color] || P.plate; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke(); }
+    for (const b of d.plates) { const c = this.tint(b.id, null); roundRect(ctx, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, 4); ctx.fillStyle = c ? rgba(c, 0.3) : plateCols[b.color] || P.plate; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.stroke(); }
     for (const w of d.woods) {
       const k = ((this.shake['wood:' + w.id] || 0) + (this.shake.wood || 0)) * 1.5;
       ctx.save(); ctx.translate(Math.sin(performance.now() / 18) * k, 0);
       poly(ctx, w.pts); ctx.closePath();
-      ctx.fillStyle = P.wood; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.fillStyle = this.tint(w.id, P.wood); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
       // grain
       const [a, b, c, e] = w.pts;
       ctx.strokeStyle = 'rgba(28,28,30,0.25)'; ctx.lineWidth = 1.4;
@@ -499,7 +659,7 @@ export class StudioRenderer {
       ctx.save(); ctx.translate(p.cx, p.top); ctx.rotate((p.tilt || 0) * Math.PI / 180);
       const sq = 1 - k * 0.25;
       roundRect(ctx, -p.w / 2, 0, p.w, p.h * sq, Math.min(10, p.h / 2));
-      ctx.fillStyle = P.pad; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = this.tint(p.id, P.pad); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
       ctx.beginPath(); ctx.moveTo(-p.w / 2 + 8, 6); ctx.lineTo(p.w / 2 - 8, 6); ctx.strokeStyle = 'rgba(28,28,30,0.35)'; ctx.lineWidth = 1.6; ctx.stroke();
       ctx.restore();
     }
@@ -613,7 +773,7 @@ export class StudioRenderer {
       ctx.save(); ctx.translate(g.cx, g.top); ctx.rotate((g.tilt || 0) * Math.PI / 180);
       const sq = 1 - k * 0.25;
       roundRect(ctx, -g.w / 2, 0, g.w, (g.h || 26) * sq, Math.min(10, (g.h || 26) / 2));
-      ctx.fillStyle = P.pad; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = this.tint(g.id, P.pad); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
       ctx.beginPath(); ctx.moveTo(-g.w / 2 + 8, 6); ctx.lineTo(g.w / 2 - 8, 6); ctx.strokeStyle = 'rgba(28,28,30,0.35)'; ctx.lineWidth = 1.6; ctx.stroke();
       ctx.restore();
       return;
@@ -625,31 +785,33 @@ export class StudioRenderer {
       const h = (g.w || 80) / 2, th = g.cymbalKind === 'hat' ? 7 : 5;
       ctx.beginPath(); ctx.moveTo(-h, 0); ctx.quadraticCurveTo(-h * 0.4, -th, -h * 0.18, -th); ctx.lineTo(-h * 0.14, -th - 6); ctx.quadraticCurveTo(0, -th - 9, h * 0.14, -th - 6); ctx.lineTo(h * 0.18, -th);
       ctx.quadraticCurveTo(h * 0.4, -th, h, 0); ctx.quadraticCurveTo(0, 3, -h, 0); ctx.closePath();
-      ctx.fillStyle = P.brass; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.fillStyle = this.tint(g.id, P.brass); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.stroke();
       dot(ctx, 0, 0, 3, INK, null);
       ctx.restore();
       return;
     }
     if (kind === 'bell') {
       const [bx, by] = g.c, br = g.r, k = this.shake[g.id] || 0, wob = k * 2.2 * Math.sin(t * 90);
-      dot(ctx, bx + wob, by, br, P.bell, INK, 2.2);
+      dot(ctx, bx + wob, by, br, this.tint(g.id, P.bell), INK, 2.2);
       dot(ctx, bx + wob, by, br * 0.62, 'rgba(255,255,255,0.65)', P.bellRim, 1.2);
-      if (g.note != null) label(ctx, noteName(g.note), bx + wob, by + 1, Math.max(10, br * 0.42), '#3b4350');
+      const txt = this.noteOn(g.id, g.note);
+      if (txt) label(ctx, txt, bx + wob, by + 1, Math.max(10, br * 0.42), '#3b4350');
     } else if (kind === 'chime') {
       const c = g, k = this.shake[g.id] || 0, wob = k * 3 * Math.sin(t * 50), hx = (c.x0 + c.x1) / 2;
       ctx.beginPath(); ctx.moveTo(hx, c.y0 - 25); ctx.lineTo(hx + wob * 0.3, c.y0); ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke();
       roundRect(ctx, c.x0 + wob, c.y0, c.x1 - c.x0, c.y1 - c.y0, (c.x1 - c.x0) / 2);
-      ctx.fillStyle = P.brass; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = this.tint(g.id, P.brass); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
       ctx.beginPath(); ctx.moveTo(c.x0 + 5 + wob, c.y0 + 10); ctx.lineTo(c.x0 + 5 + wob, c.y1 - 10); ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 2.5; ctx.stroke();
-      if (g.note != null) {
+      const txt = this.noteOn(g.id, g.note);
+      if (txt) {
         ctx.save(); ctx.translate(hx + wob, (c.y0 + c.y1) / 2); ctx.rotate(-Math.PI / 2);
-        label(ctx, noteName(g.note), 0, 1, 11, '#3b2f0b'); ctx.restore();
+        label(ctx, txt, 0, 1, 11, '#3b2f0b'); ctx.restore();
       }
     } else if (kind === 'drum') {
       const k = this.shake[g.id] || 0, dip = k * 5 * Math.sin(t * 70);
       // the shell, then the skin, pressed in where a ball sits in it
       poly(ctx, [g.L, g.Rt, g.BR, g.BL]); ctx.closePath();
-      ctx.fillStyle = P.orange; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.fillStyle = this.tint(g.id, P.orange); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
       ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 2;
       for (const f of [0.3, 0.7]) { ctx.beginPath(); ctx.moveTo(g.L[0] + (g.BL[0] - g.L[0]) * f, g.L[1] + (g.BL[1] - g.L[1]) * f); ctx.lineTo(g.Rt[0] + (g.BR[0] - g.Rt[0]) * f, g.Rt[1] + (g.BR[1] - g.Rt[1]) * f); ctx.stroke(); }
       const press = this.pressOn(g.id, g.L, g.Rt);
@@ -665,7 +827,7 @@ export class StudioRenderer {
         ctx.strokeStyle = 'rgba(28,28,30,0.55)'; ctx.lineWidth = 1; ctx.stroke();
       }
     } else if (kind === 'string') {
-      const k = this.shake['str:' + g.id] || 0, col = STRING_COL[g.color] || STRING_COL.steel;
+      const k = this.shake['str:' + g.id] || 0, col = this.tint(g.id, STRING_COL[g.color] || STRING_COL.steel);
       const [a, b] = [g.a, g.b], ex = b[0] - a[0], ey = b[1] - a[1], L = Math.hypot(ex, ey) || 1, nx = -ey / L, ny = ex / L;
       const press = this.pressAll(g.id, a, b);
       ctx.beginPath(); ctx.moveTo(a[0], a[1]);
@@ -686,13 +848,14 @@ export class StudioRenderer {
       // a pop bumper from above: rubber skirt, metal ring, coloured cap; it
       // flashes and the ring jumps out when it fires
       const k = this.shake['kick:' + g.id] || 0, [cx, cy] = g.c, r = g.r;
-      const col = g.color === 'orange' ? P.orange : g.color === 'lever' ? P.lever : P.teal;
+      const col = this.tint(g.id, g.color === 'orange' ? P.orange : g.color === 'lever' ? P.lever : P.teal);
       if (k > 0.05) { ctx.beginPath(); ctx.arc(cx, cy, r + 6 + 10 * k, 0, TAU); ctx.fillStyle = `rgba(255,214,10,${0.35 * k})`; ctx.fill(); }
       dot(ctx, cx, cy, r, '#2b2d31', INK, 2);
       dot(ctx, cx, cy, r * (0.8 + 0.12 * k), '#d8dce2', INK, 1.4);
       dot(ctx, cx, cy, r * 0.62, k > 0.3 ? '#ffd60a' : col, INK, 1.6);
       dot(ctx, cx - r * 0.2, cy - r * 0.22, r * 0.14, 'rgba(255,255,255,0.6)', null);
-      if (g.note != null) label(ctx, noteName(g.note), cx, cy + 1, Math.max(8, r * 0.36), '#ffffff');
+      const txt = this.noteOn(g.id, g.note);
+      if (txt) label(ctx, txt, cx, cy + 1, Math.max(8, r * 0.36), '#ffffff');
     } else if (kind === 'band') {
       const k = this.shake['kick:' + g.id] || 0, [a, b] = [g.a, g.b];
       const press = this.pressAll(g.id, a, b);
@@ -700,13 +863,13 @@ export class StudioRenderer {
       for (const q of press) ctx.lineTo(q.p[0], q.p[1]);
       ctx.lineTo(b[0], b[1]);
       ctx.strokeStyle = INK; ctx.lineWidth = 8; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
-      ctx.strokeStyle = k > 0.3 ? '#ffd60a' : '#e2462c'; ctx.lineWidth = 5; ctx.stroke();
+      ctx.strokeStyle = k > 0.3 ? '#ffd60a' : this.tint(g.id, '#e2462c'); ctx.lineWidth = 5; ctx.stroke();
       for (const q of [a, b]) { dot(ctx, q[0], q[1], 7, '#d8dce2', INK, 1.8); dot(ctx, q[0], q[1], 2.2, INK, null); }
     } else if (kind === 'wood') {
       const k = (this.shake['wood:' + g.id] || 0) * 1.5;
       ctx.save(); ctx.translate(Math.sin(performance.now() / 18) * k, 0);
       poly(ctx, g.pts); ctx.closePath();
-      ctx.fillStyle = P.wood; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.fillStyle = this.tint(g.id, P.wood); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
       ctx.restore();
     }
   }
@@ -768,7 +931,7 @@ export class StudioRenderer {
     const FX = r.parent ? pts => pts.map(q => r.parent.world(q[0], q[1], [0, 0])) : pts => pts;
     if (d.kind === 'pendulum') {
       const { disc: dc, discR, left, apex, right } = v;
-      const col = v.color === 'teal' ? P.teal : v.color === 'lever' ? P.lever : P.orange;
+      const col = this.tint(r.id, v.color === 'teal' ? P.teal : v.color === 'lever' ? P.lever : P.orange);
       if (apex) {
         poly(ctx, TP([[apex[0], apex[1] - 2], [dc[0], dc[1] - discR + 2]])); bar(ctx, 3, col, 1.2);
         for (const off of [0, 6]) { poly(ctx, TP([[left[0], left[1] + off], [apex[0], apex[1] + off], [right[0], right[1] + off]])); bar(ctx, 3.4, col, 1.2); }
@@ -788,7 +951,7 @@ export class StudioRenderer {
     if (d.kind === 'flipper') {
       // a tapered paddle: wide at the pivot, narrow at the tip
       const f = v.flipper, a = T(f.a), b = T(f.tip), ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-      const col = v.color === 'teal' ? P.teal : v.color === 'lever' ? P.lever : P.orange;
+      const col = this.tint(r.id, v.color === 'teal' ? P.teal : v.color === 'lever' ? P.lever : P.orange);
       ctx.beginPath();
       ctx.arc(a[0], a[1], f.r0, ang + Math.PI / 2, ang - Math.PI / 2);
       ctx.arc(b[0], b[1], f.r1, ang - Math.PI / 2, ang + Math.PI / 2);
@@ -811,7 +974,7 @@ export class StudioRenderer {
       const h = c.w / 2, th = c.kind === 'hat' ? 7 : 5;
       ctx.beginPath(); ctx.moveTo(-h, 0); ctx.quadraticCurveTo(-h * 0.4, -th, -h * 0.18, -th); ctx.lineTo(-h * 0.14, -th - 6); ctx.quadraticCurveTo(0, -th - 9, h * 0.14, -th - 6); ctx.lineTo(h * 0.18, -th);
       ctx.quadraticCurveTo(h * 0.4, -th, h, 0); ctx.quadraticCurveTo(0, 3, -h, 0); ctx.closePath();
-      ctx.fillStyle = P.brass; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.fillStyle = this.tint(r.id, P.brass); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.stroke();
       ctx.beginPath(); ctx.moveTo(-h * 0.7, -2); ctx.quadraticCurveTo(-h * 0.35, -th + 1, -h * 0.2, -th + 1); ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1.6; ctx.stroke();
       if (c.kind === 'hat') { ctx.translate(0, 6); ctx.scale(1, -1); ctx.beginPath(); ctx.moveTo(-h, 0); ctx.quadraticCurveTo(0, -th, h, 0); ctx.quadraticCurveTo(0, 3, -h, 0); ctx.closePath(); ctx.fillStyle = P.brass; ctx.fill(); ctx.strokeStyle = INK; ctx.stroke(); }
       ctx.restore();
@@ -819,6 +982,7 @@ export class StudioRenderer {
       return;
     }
     if (d.kind === 'bellLever' || d.kind === 'chimeLever') {
+      const LC = this.tint(r.id, P.lever);
       if (d.bell) {
         const [bx, by] = d.bell.c, br = d.bell.r, k = this.shake[r.id] || 0;
         const wob = k * 2.2 * Math.sin(t * 90);
@@ -838,21 +1002,21 @@ export class StudioRenderer {
           label(ctx, noteName(d.sound.note), 0, 1, 11, '#3b2f0b'); ctx.restore();
         }
       }
-      if (v.rod) { poly(ctx, TP(v.rod)); bar(ctx, 2.2, P.lever, 1.1); }
+      if (v.rod) { poly(ctx, TP(v.rod)); bar(ctx, 2.2, LC, 1.1); }
       for (const key of ['block', 'block2']) if (v[key]) {
         const [bx, by, bw, bh] = v[key];
         poly(ctx, TP([[bx, by], [bx + bw, by], [bx + bw, by + bh], [bx, by + bh]])); ctx.closePath();
-        ctx.fillStyle = P.lever; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke();
+        ctx.fillStyle = LC; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.4; ctx.stroke();
       }
-      poly(ctx, TP(v.arm)); bar(ctx, 4, P.lever, 1.3);
-      if (v.hook) { poly(ctx, TP(v.hook)); bar(ctx, 3, P.lever, 1.2); }
-      if (v.sickle) { poly(ctx, TP(v.sickle)); bar(ctx, 3, P.lever, 1.2); }
-      for (const key of ['striker', 'cw', 'hammer']) if (v[key]) { const p = T(v[key]); dot(ctx, p[0], p[1], v[key][2], P.lever, INK, 1.6); }
+      poly(ctx, TP(v.arm)); bar(ctx, 4, LC, 1.3);
+      if (v.hook) { poly(ctx, TP(v.hook)); bar(ctx, 3, LC, 1.2); }
+      if (v.sickle) { poly(ctx, TP(v.sickle)); bar(ctx, 3, LC, 1.2); }
+      for (const key of ['striker', 'cw', 'hammer']) if (v[key]) { const p = T(v[key]); dot(ctx, p[0], p[1], v[key][2], LC, INK, 1.6); }
       dot(ctx, r.px, r.py, 4, '#ffffff', INK, 1.4);
       return;
     }
     if (d.kind === 'body') {
-      const col = v.color === 'teal' ? P.teal : v.color === 'orange' ? P.orange : P.lever;
+      const col = this.tint(r.id, v.color === 'teal' ? P.teal : v.color === 'orange' ? P.orange : P.lever);
       // the parts that stay put: a fulcrum, a post, a housing, a wood block
       for (const pts of v.fixed || []) {
         poly(ctx, FX(pts)); ctx.closePath();
@@ -867,7 +1031,7 @@ export class StudioRenderer {
       return;
     }
     if (d.kind === 'gate') {
-      const c = P.teal;
+      const c = this.tint(r.id, P.teal);
       if (v.bar) { poly(ctx, TP(v.bar)); bar(ctx, 3, c, 1.2); }
       if (v.arcC) {
         const ac = T(v.arcC);
@@ -936,27 +1100,52 @@ export class StudioRenderer {
   // ---------------------------------------------------------------- balls
 
   drawBalls(ctx, view, opts, dt) {
-    const pal = this.P.balls, col = b => (b.tint && TINTS[b.tint]) || pal[b.id % pal.length];
+    // a ball's colour and trail come from the ball part, or the drop it fell from
+    const pal = this.P.balls, fxOf = b => this.fxs[b.part] || this.fxs[b.spawn] || null;
+    const col = b => { const f = fxOf(b); return (f && f.color) || (b.tint && (TINTS[b.tint] || (b.tint[0] === '#' ? b.tint : null))) || pal[b.id % pal.length]; };
+    const KEEP = { short: 16, long: 64, glow: 40, off: 0 };
     for (const b of this.world.balls) {
       if (b.state === 'wait') { this.trails.delete(b); continue; }
+      const f = fxOf(b), kind = (f && f.trail) || 'short', keep = KEEP[kind] ?? 16;
       let tr = this.trails.get(b);
       if (!tr) { tr = []; this.trails.set(b, tr); }
       // a ball sent back to the start jumps: start its trail again there
       if (tr.length && Math.hypot(b.x - tr[tr.length - 2], b.y - tr[tr.length - 1]) > 90) tr.length = 0;
-      if (dt > 0) { tr.push(b.x, b.y); if (tr.length > 16) tr.splice(0, 2); }
-      if (tr.length >= 6) {
-        const n = tr.length;
-        if (Math.hypot(tr[n - 2] - tr[0], tr[n - 1] - tr[1]) > 18) {
-          ctx.beginPath(); ctx.moveTo(tr[0], tr[1]);
-          for (let i = 2; i < n; i += 2) ctx.lineTo(tr[i], tr[i + 1]);
-          ctx.strokeStyle = col(b); ctx.globalAlpha = 0.22; ctx.lineWidth = b.r * 1.1; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
-          ctx.globalAlpha = 1;
+      if (dt > 0) { tr.push(b.x, b.y); while (tr.length > keep) tr.splice(0, 2); }
+      const n = tr.length;
+      if (n < 6 || Math.hypot(tr[n - 2] - tr[0], tr[n - 1] - tr[1]) <= 18) continue;
+      const c = col(b);
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      if (kind === 'short') {
+        ctx.beginPath(); ctx.moveTo(tr[0], tr[1]);
+        for (let i = 2; i < n; i += 2) ctx.lineTo(tr[i], tr[i + 1]);
+        ctx.strokeStyle = c; ctx.globalAlpha = 0.22; ctx.lineWidth = b.r * 1.1; ctx.stroke();
+      } else if (kind === 'long') {
+        // a ribbon that thins and fades toward its tail
+        ctx.strokeStyle = c;
+        for (let i = 2; i < n; i += 2) {
+          const u = i / n;
+          ctx.globalAlpha = 0.04 + 0.3 * u; ctx.lineWidth = b.r * (0.25 + 0.9 * u);
+          ctx.beginPath(); ctx.moveTo(tr[i - 2], tr[i - 1]); ctx.lineTo(tr[i], tr[i + 1]); ctx.stroke();
         }
+      } else if (kind === 'glow') {
+        ctx.beginPath(); ctx.moveTo(tr[0], tr[1]);
+        for (let i = 2; i < n; i += 2) ctx.lineTo(tr[i], tr[i + 1]);
+        ctx.strokeStyle = c; ctx.globalAlpha = 0.12; ctx.lineWidth = b.r * 2.8; ctx.stroke();
+        ctx.globalAlpha = 0.22; ctx.lineWidth = b.r * 1.6; ctx.stroke();
+        ctx.strokeStyle = lighten(c, 0.6); ctx.globalAlpha = 0.55; ctx.lineWidth = b.r * 0.45; ctx.stroke();
       }
+      ctx.globalAlpha = 1;
     }
     for (const b of this.world.balls) {
       if (b.state === 'wait') continue;
       const r = b.r * (1 + 0.05 * (b.z || 0));
+      const f = fxOf(b);
+      if (f && f.trail === 'glow') {
+        const g = ctx.createRadialGradient(b.x, b.y, r * 0.6, b.x, b.y, r * 2.6);
+        g.addColorStop(0, rgba(col(b), 0.45)); g.addColorStop(1, rgba(col(b), 0));
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, r * 2.6, 0, TAU); ctx.fill();
+      }
       dot(ctx, b.x, b.y, r, col(b), INK, 1.5);
       dot(ctx, b.x - r * 0.32, b.y - r * 0.34, r * 0.28, 'rgba(255,255,255,0.75)', null);
     }

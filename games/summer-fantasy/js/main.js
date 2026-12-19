@@ -4,7 +4,7 @@
 import { World, BALL_R, DT } from './engine.js';
 import { StudioRenderer } from './studio.js';
 import { Sound } from './audio.js';
-import { compile, PRESETS, deserialize, rotorAt, isReal } from './scene.js';
+import { compile, PRESETS, deserialize, rotorAt, isReal, eventPart } from './scene.js';
 import { beatOf, beatLines, beatSource } from './beat.js';
 import { Editor } from './editor.js';
 
@@ -227,8 +227,36 @@ app.closeSheets = () => {
   $('scrim').hidden = true;
   if (editor.sel && app.mode === 'build') $('selbar').hidden = false;
 };
+// tapping an instrument while it runs plays it, in whatever voice it was given
+function tapPart(inst) {
+  const pid = app.layout.owner[inst.id] || inst.id, V = app.layout.voices[pid];
+  app.renderer.event({ type: 'tap', ...inst }, pid);
+  sound.scale = (V && V.vol) ?? 1;
+  try {
+    if (V && V.name && V.name !== 'natural') { sound.unlock(); if (V.name !== 'silent') sound.voice(V.name, V.note ?? 72, inst.x, inst.y, 0.8, 'tap:' + pid); }
+    else sound.tap(inst);
+  } finally { sound.scale = 1; }
+}
+
+// where to play a part's sound when it is tried from the inspector
+function partAt(p) {
+  if (p.pts && p.pts.length > 1) return [(p.pts[0][0] + p.pts[1][0]) / 2, (p.pts[0][1] + p.pts[1][1]) / 2];
+  if (p.coil) return [p.coil.cx, p.coil.top];
+  if (p.funnel) return p.funnel.base;
+  if (p.rotor) return p.rotor.pivot;
+  return [p.x ?? p.cx ?? 0, p.y ?? p.top ?? 0];
+}
+
 app.preview = p => {
   if (!p) return;
+  // a part given another voice plays that
+  if (p.voice && p.voice.name && p.voice.name !== 'natural') {
+    sound.unlock();
+    const [x, y] = partAt(p);
+    if (p.voice.name !== 'silent') { sound.scale = p.voice.vol ?? 1; sound.voice(p.voice.name, p.voice.note ?? p.note ?? 72, x, y, 0.8, 'try:' + p.id); sound.scale = 1; }
+    app.renderer.event && app.renderer.event({ type: 'tap', what: 'voice', id: p.id, x, y }, p.id);
+    return;
+  }
   const tap = p.type === 'bell' ? (p.style === 'bumper' ? 'bumper' : 'bell')
     : p.type === 'pad' ? (p.style || 'pad')
     : (p.type === 'chime' || p.type === 'string' || p.type === 'band') ? p.type : null;
@@ -245,7 +273,8 @@ app.preview = p => {
     if (!at) at = { x: p.x ?? p.cx ?? 0, y: p.y ?? p.top ?? 0, note: p.note };
     sound.unlock();
     const inst = { what: tap, id: p.id, note: p.note, ...at };
-    sound.tap(inst); app.renderer.event && app.renderer.event({ type: 'tap', ...inst });
+    sound.scale = (p.voice && p.voice.vol) ?? 1; sound.tap(inst); sound.scale = 1;
+    app.renderer.event && app.renderer.event({ type: 'tap', ...inst }, p.id);
     return;
   }
   if (!p.rotor || !p.rotor.sound) return;
@@ -370,7 +399,7 @@ function tap(g) {
     return;
   }
   const inst = app.renderer.instrumentAt(wx, wy);
-  if (inst) { app.renderer.event({ type: 'tap', ...inst }); sound.tap(inst); return; }
+  if (inst) { tapPart(inst); return; }
   // spin a spinner
   for (const r of app.world.rotors) {
     if (r.def.kind !== 'body' || r.def.min != null) continue;
@@ -634,7 +663,11 @@ function frame(now) {
   if (app.dirty) { app.dirty = false; rebuild(); }
   const w = app.world;
   if (app.playing) w.advance(dt, app.speed);
-  for (const e of w.events) { app.renderer.event(e); sound.event(e); }
+  for (const e of w.events) {
+    const id = eventPart(e, app.layout.owner), V = id && app.layout.voices[id];
+    app.renderer.event(e, id);
+    if (V) sound.voiced(e, V, id); else sound.event(e);
+  }
   w.events.length = 0;
   sound.update(w, app.playing ? dt * app.speed : 0, view);
 

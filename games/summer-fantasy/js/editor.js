@@ -7,6 +7,7 @@ import {
   TYPES, CATALOG, CORE_COMPONENTS, newPart, newKit, duplicatePart, movePart, flipPart, canFlip, partEnds, partName,
   nearestOnPoly, NOTES, noteName, SNAP_PX, lineTrack, slopeText, woodPts, remount, rotorAt, strikeHead, isLever,
   riders, pivotOf, mountSockets, attachPoints, packComponent, instantiateComponent,
+  tabOf, VOICES, SWATCHES,
 } from './scene.js';
 import { beatLines, soundRef } from './beat.js';
 
@@ -904,6 +905,8 @@ export class Editor {
   // ---------------------------------------------------------------- sheets
 
   bindUI() {
+    this.tab = this.app.store.get('sf.tab') || 'physics';
+    for (const b of document.querySelectorAll('#i-tabs button')) b.onclick = () => { this.tab = b.dataset.tab; this.app.store.set('sf.tab', this.tab); this.renderInspector(); $('sheet-inspect').querySelector('.body').scrollTop = 0; };
     $('undo').onclick = () => this.undo();
     $('redo').onclick = () => this.redo();
     $('grid').onclick = () => this.setGrid(!this.grid);
@@ -1026,9 +1029,17 @@ export class Editor {
         el.className = 'info ' + r.tone; el.textContent = r.text;
       }
     };
+    // three tabs: show the ones with something on them, and stay on the one
+    // picked last if this part has it
+    const shown = (T.fields || []).filter(fd => !(fd.label === 'Joint' && !this.advancedMount) && (!fd.when || fd.when(p)));
+    const has = new Set(shown.map(fd => tabOf(fd, p.type)));
+    if (!has.has(this.tab)) this.tab = ['physics', 'sound', 'style'].find(t => has.has(t)) || 'physics';
+    $('i-tabs').hidden = has.size < 2;
+    for (const b of $('i-tabs').querySelectorAll('button')) { b.hidden = !has.has(b.dataset.tab); b.setAttribute('aria-pressed', String(b.dataset.tab === this.tab)); b.setAttribute('aria-selected', String(b.dataset.tab === this.tab)); }
     (T.fields || []).forEach((fd, k) => {
       if (fd.label === 'Joint' && !this.advancedMount) return;
       if (fd.when && !fd.when(p)) return;
+      if (tabOf(fd, p.type) !== this.tab) return;
       if (fd.group && fd.group !== group) {
         group = fd.group;
         const h = document.createElement('h4'); h.className = 'fgroup'; h.textContent = group; f.appendChild(h);
@@ -1120,6 +1131,25 @@ export class Editor {
           };
           row.appendChild(addBtn);
         }
+      } else if (fd.kind === 'voice') {
+        const v = fd.get(p), list = fd.none ? [['silent', 'Nothing'], ...VOICES.filter(([k]) => k !== 'natural' && k !== 'silent')] : VOICES;
+        row.innerHTML = `<label>${esc(fd.label)}</label><div class="noterow"><select>${list.map(([k, txt]) =>
+          `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(txt)}</option>`).join('')}</select>
+          <button class="ghost" aria-label="Play it">Play</button></div>${fd.hint ? `<small class="hint">${esc(fd.hint)}</small>` : ''}`;
+        const sel = row.querySelector('select'), play = () => this.app.preview(this.part());
+        sel.onchange = () => { fd.set(this.part(), sel.value); this.changed(true); play(); };
+        row.querySelector('button').onclick = play;
+      } else if (fd.kind === 'color') {
+        const v = fd.get(p);
+        const custom = v && !SWATCHES.includes(v);
+        row.innerHTML = `<label>${esc(fd.label)}</label><div class="swatches">
+          <button class="def" data-c="" aria-pressed="${!v}">Default</button>
+          ${SWATCHES.map(c => `<button data-c="${c}" style="--c:${c}" aria-label="${c}" aria-pressed="${c === v}"></button>`).join('')}
+          <input type="color" value="${custom ? v : v || '#ff5722'}" aria-label="Any colour" title="Any colour"></div>${fd.hint ? `<small class="hint">${esc(fd.hint)}</small>` : ''}`;
+        for (const b of row.querySelectorAll('button[data-c]')) b.onclick = () => { fd.set(this.part(), b.dataset.c || null); this.changed(true); };
+        const inp = row.querySelector('input');
+        inp.oninput = () => { fd.set(this.part(), inp.value); this.app.markDirty(); };
+        inp.onchange = () => { fd.set(this.part(), inp.value); this.changed(true); };
       } else if (fd.kind === 'note') {
         const v = fd.get(p);
         row.innerHTML = `<label>${esc(fd.label)}</label><div class="noterow"><select>${(fd.notes || NOTES).map(n =>

@@ -127,6 +127,15 @@
   .field input[type=range]{width:100%;accent-color:var(--accent);height:28px}
   .field.buttons{display:flex;gap:.4rem;flex-wrap:wrap}
   .field.buttons .ghost{flex:1 1 auto}
+  #i-tabs{display:flex;width:100%;margin:0 0 1rem}
+  #i-tabs button{flex:1;height:36px}
+  #i-tabs button[hidden]{display:none}
+  .swatches{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center}
+  .swatches button{width:26px;height:26px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px var(--rule);background:var(--c)}
+  .swatches button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}
+  .swatches .def{width:auto;height:26px;border-radius:13px;padding:0 .6rem;font-size:12px;font-weight:600;background:#efeee9;color:var(--dim);border:0;box-shadow:none}
+  .swatches .def[aria-pressed=true]{background:var(--ink);color:#fff}
+  .swatches input[type=color]{width:30px;height:28px;border:0;padding:0;background:none;cursor:pointer}
   .fgroup{font-size:11px;font-weight:800;color:var(--ink);text-transform:uppercase;letter-spacing:.08em;margin:1.2rem 0 .6rem;padding-top:.8rem;border-top:1px solid var(--rule)}
   #i-fields>.fgroup:first-child{margin-top:0;padding-top:0;border-top:0}
   .field label .num{display:inline-flex;align-items:center;gap:.25rem;text-transform:none;letter-spacing:0}
@@ -293,6 +302,9 @@
     <button class="icon close" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
   <div class="body">
     <p id="i-blurb"></p>
+    <div id="i-tabs" class="seg" role="tablist" aria-label="Settings">
+      <button data-tab="physics" role="tab">Physics</button><button data-tab="sound" role="tab">Sound</button><button data-tab="style" role="tab">Style</button>
+    </div>
     <div id="i-fields"></div>
     <div class="actions">
       <button id="i-dup" class="ghost">Duplicate</button>

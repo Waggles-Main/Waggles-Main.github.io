@@ -1209,14 +1209,14 @@ export const TYPES = {
     },
     ends: () => [],
     fields: [
-      ...G('Style',
-        { label: 'Look', kind: 'seg', options: [['bell', 'Bell'], ['bumper', 'Bumper']], get: p => p.style || 'bell', set: (p, v) => {
+      ...G('Type',
+        { label: 'Kind', kind: 'seg', tab: 'physics', options: [['bell', 'Bell'], ['bumper', 'Bumper']], get: p => p.style || 'bell', set: (p, v) => {
           p.style = v;
           if (v === 'bumper' && !p.kick) p.kick = 600;
           if (v === 'bell' && p.kick === 600) p.kick = 0;
         } },
-        { ...colorField([['teal', 'Teal'], ['orange', 'Orange'], ['lever', 'Yellow']]), when: p => p.style === 'bumper' },
       ),
+      ...G('Style', { ...colorField([['teal', 'Teal'], ['orange', 'Orange'], ['lever', 'Yellow']]), when: p => p.style === 'bumper' }),
       ...G('Sound',
         { label: 'Ring', kind: 'seg', options: [['on', 'On'], ['off', 'Off']], get: p => (p.ding === false ? 'off' : 'on'), set: (p, v) => { p.ding = v === 'on'; } },
         { ...instNote(NOTES, 81), when: p => p.ding !== false },
@@ -1362,12 +1362,14 @@ export const TYPES = {
         range('Size', p => p.size || 1, (p, v) => { p.size = v === 1 ? undefined : v; }, 0.5, 3, 0.05, '×', { when: p => !!p.pts }),
         range('Depth', p => p.depth ?? (p.style === 'drum' ? 44 : 28), (p, v) => { p.depth = v; }, 16, 140, 2, ' px', { when: p => !p.pts && (p.style === 'drum' || p.style === 'wood') }),
       ),
-      ...G('Sound & Feel',
-        { kind: 'info', when: p => p.style === 'drum', text: p => ({ tone: 'ok', text: `Booms at about ${drumHz(p)} Hz.` }) },
-        range('Tension', p => p.tension ?? 0.5, (p, v) => { p.tension = v; }, 0.1, 1, 0.05, '', { when: p => p.style === 'drum', hint: 'tighter is higher and bouncier' }),
+      ...G('Tone',
+        { kind: 'info', tab: 'sound', when: p => p.style === 'drum', text: p => ({ tone: 'ok', text: `Booms at about ${drumHz(p)} Hz.` }) },
+        range('Tension', p => p.tension ?? 0.5, (p, v) => { p.tension = v; }, 0.1, 1, 0.05, '', { tab: 'sound', when: p => p.style === 'drum', hint: 'tighter is higher and bouncier' }),
         { label: 'Snare wires', kind: 'seg', options: [['off', 'Off'], ['on', 'On']], when: p => p.style === 'drum', get: p => (p.snare ? 'on' : 'off'), set: (p, v) => { p.snare = v === 'on'; } },
         range('Wood tone', p => p.tone || 760, (p, v) => { p.tone = v === 760 ? undefined : v; }, 300, 1600, 10, ' Hz', { when: p => p.style === 'wood' }),
         { label: 'Cymbal kind', kind: 'seg', options: [['crash', 'Crash'], ['ride', 'Ride'], ['splash', 'Splash'], ['hat', 'Hi-hat']], when: p => p.style === 'cymbal', get: p => p.kind || 'crash', set: (p, v) => { p.kind = v; } },
+      ),
+      ...G('Feel',
         range('Rocking spring', p => p.spring ?? 0.5, (p, v) => { p.spring = v; }, 0.05, 1, 0.05, '', { when: p => p.style === 'cymbal' && !p.on }),
         range('Stand height', p => p.stand || 0, (p, v) => { p.stand = v; }, 0, 300, 5, ' px', { when: p => p.style === 'cymbal' && !p.on, hint: '0 = floating / mountable' }),
         range('Bounce', p => p.e ?? (p.style === 'cymbal' ? 0.45 : p.style === 'wood' ? 0.3 : 0.86), (p, v) => { p.e = v; }, 0, 1, 0.02, '', { when: p => p.style !== 'drum' }),
@@ -1458,10 +1460,12 @@ export const TYPES = {
     fields: [
       ...G('Sound', instNote(GUITAR, 52),
         { label: 'Play mode', kind: 'seg', options: [['bounce', 'Bounce'], ['pass', 'Pass through']], get: p => (p.pass ? 'pass' : 'bounce'), set: (p, v) => { p.pass = v === 'pass'; } },
+        { label: 'Material', kind: 'seg', options: [['steel', 'Steel'], ['brass', 'Bronze'], ['nylon', 'Nylon']], get: p => p.color || 'steel', set: (p, v) => { p.color = v; }, hint: 'what it is made of changes its tone and look' },
+      ),
+      ...G('Feel',
         range('Tension', p => p.tension, (p, v) => { p.tension = v; }, 0.05, 1, 0.05, '', { hint: 'slack gives a long way under a ball; tight barely moves' }),
         range('Bounce', p => p.e, (p, v) => { p.e = v; }, 0.2, 0.97, 0.01, '', { when: p => !p.pass }),
       ),
-      ...G('Look', { label: 'Colour', kind: 'seg', options: [['steel', 'Steel'], ['brass', 'Bronze'], ['nylon', 'Nylon']], get: p => p.color || 'steel', set: (p, v) => { p.color = v; } }),
       ...G('Mounting', mountField),
     ],
   },
@@ -1666,7 +1670,8 @@ export const TYPES = {
     move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
     compile(p, out) { out.ball(p, { id: p.id, x: p.x, y: p.y, tint: p.tint === 'auto' ? undefined : p.tint }); },
     ends: () => [],
-    fields: [{ label: 'Colour', kind: 'seg', options: [['auto', 'Auto'], ['red', 'Red'], ['gold', 'Gold'], ['blue', 'Blue'], ['green', 'Green'], ['steel', 'Steel']], get: p => p.tint || 'auto', set: (p, v) => { p.tint = v; } }],
+    // its colour and trail are on the Style tab (BALL_STYLE); an old tint still shows until one is picked
+    fields: [],
   },
 
   deco_plate: {
@@ -1836,30 +1841,72 @@ export const VOICES = [
 export const PITCHED = new Set(['piano', 'marimba', 'xylo', 'glock', 'bell', 'kalimba', 'pluck', 'steeldrum', 'wood', 'tom', 'blip']);
 export const VOICE_NOTES = Array.from({ length: 49 }, (_, i) => 36 + i);   // C2 to C6
 export const SWATCHES = ['#ff5722', '#f59e0b', '#facc15', '#22c55e', '#14b8a6', '#0ea5e9', '#6366f1', '#a855f7', '#ec4899', '#f8fafc', '#64748b', '#1c1c1e'];
-// which tab a field sits on: sound and look settings, or (the rest) physics
-export const tabOf = fd => fd.tab || (fd.kind === 'note' || /^(note|tone|snare wires|ding|kind|ratchet click)$/i.test(fd.label || '') ? 'sound'
-  : /colou?r|paint/i.test(fd.label || '') ? 'style' : 'physics');
+export const BURSTS = [['sparks', 'Sparks'], ['confetti', 'Confetti'], ['rings', 'Rings'], ['notes', 'Notes'], ['none', 'None']];
+export const TRAILS = [['short', 'Short'], ['long', 'Long'], ['glow', 'Glow'], ['off', 'Off']];
+// parts that are there to be struck light up when hit unless told not to
+const STRUCK = new Set(['bell', 'chime', 'pad', 'string', 'band', 'harp']);
+export function fxDefault(p) {
+  return STRUCK.has(p.type) || (p.type === 'track' && p.harpDeco) ? { glow: true, burst: 'sparks' } : { glow: false, burst: 'none' };
+}
+const SOUND_LABEL = /^(note|ring|snare wires|wood tone|cymbal kind|ratchet click|ding|play mode|material|plays|sounds like|volume)$/i;
+const STYLE_LABEL = /^(paint|colou?r|custom colour|glow when hit|hit effect|text|trail|ball colour)$/i;
+// which tab a field sits on
+export function tabOf(fd, type) {
+  if (fd.tab) return fd.tab;
+  if (fd.kind === 'note' || fd.kind === 'voice') return 'sound';
+  if (fd.kind === 'color' || fd.kind === 'textinput') return 'style';
+  if (type && type.startsWith('deco_')) return fd.label === 'Collision' ? 'physics' : 'style';
+  if (SOUND_LABEL.test(fd.label || '')) return 'sound';
+  if (STYLE_LABEL.test(fd.label || '')) return 'style';
+  return 'physics';
+}
 const tidy = o => { for (const k in o) if (o[k] === undefined) delete o[k]; return Object.keys(o).length ? o : undefined; };
 const setVoice = (p, o) => { const v = tidy({ ...(p.voice || {}), ...o }); if (v) p.voice = v; else delete p.voice; };
 const setFx = (p, o) => { const v = tidy({ ...(p.fx || {}), ...o }); if (v) p.fx = v; else delete p.fx; };
-const voiceOf = p => p.voice || {}, fxOf = p => p.fx || {};
+const voiceOf = p => p.voice || {};
+const fxGet = (p, k) => (p.fx && p.fx[k] !== undefined ? p.fx[k] : fxDefault(p)[k]);
+const fxSet = (p, k, v) => setFx(p, { [k]: v === fxDefault(p)[k] ? undefined : v });
 const SOUND_FIELDS = G('Voice',
   { label: 'Sounds like', kind: 'voice', tab: 'sound', get: p => voiceOf(p).name || 'natural', set: (p, v) => setVoice(p, { name: v === 'natural' ? undefined : v }),
     hint: 'whatever it is made of, a ball hitting it plays this' },
-  { label: 'Plays', kind: 'note', tab: 'sound', notes: VOICE_NOTES, get: p => voiceOf(p).note ?? 72, set: (p, v) => setVoice(p, { note: +v }), when: p => PITCHED.has(voiceOf(p).name) },
+  { label: 'Plays', kind: 'note', tab: 'sound', notes: VOICE_NOTES, get: p => voiceOf(p).note ?? p.note ?? 72, set: (p, v) => setVoice(p, { note: +v }), when: p => PITCHED.has(voiceOf(p).name) },
   range('Volume', p => voiceOf(p).vol ?? 1, (p, v) => setVoice(p, { vol: v === 1 ? undefined : v }), 0, 2, 0.05, '×', { tab: 'sound', when: p => voiceOf(p).name !== 'silent' }),
 );
 const STYLE_FIELDS = G('Effects',
-  { label: 'Custom colour', kind: 'color', tab: 'style', get: p => fxOf(p).color || null, set: (p, v) => setFx(p, { color: v || undefined }), hint: 'any colour for this part; Default puts its own back' },
-  { label: 'Glow when hit', kind: 'seg', tab: 'style', options: [['on', 'On'], ['off', 'Off']], get: p => (fxOf(p).glow === false ? 'off' : 'on'), set: (p, v) => setFx(p, { glow: v === 'off' ? false : undefined }) },
-  { label: 'Hit effect', kind: 'seg', tab: 'style', options: [['sparks', 'Sparks'], ['confetti', 'Confetti'], ['rings', 'Rings'], ['notes', 'Notes'], ['none', 'None']],
-    get: p => fxOf(p).burst || 'sparks', set: (p, v) => setFx(p, { burst: v === 'sparks' ? undefined : v }) },
+  { label: 'Custom colour', kind: 'color', tab: 'style', get: p => (p.fx && p.fx.color) || null, set: (p, v) => setFx(p, { color: v || undefined }), hint: 'any colour for this part; Default puts its own back' },
+  { label: 'Glow when hit', kind: 'seg', tab: 'style', options: [['on', 'On'], ['off', 'Off']], get: p => (fxGet(p, 'glow') ? 'on' : 'off'), set: (p, v) => fxSet(p, 'glow', v === 'on') },
+  { label: 'Hit effect', kind: 'seg', tab: 'style', options: BURSTS, get: p => fxGet(p, 'burst'), set: (p, v) => fxSet(p, 'burst', v) },
 );
-// off until the inspector draws its three tabs and the sound and look are wired up
-export const THREE_TABS = false;
-if (THREE_TABS) for (const [t, T] of Object.entries(TYPES)) {
-  if (T.kit || ['frame', 'lift', 'drop', 'ball'].includes(t)) continue;
+// a ball, or the balls from a drop: their colour and the trail they leave
+const BALL_STYLE = G('Balls',
+  { label: 'Ball colour', kind: 'color', tab: 'style', get: p => (p.fx && p.fx.color) || null, set: (p, v) => { setFx(p, { color: v || undefined }); delete p.tint; }, hint: 'Default gives each ball its own colour' },
+  { label: 'Trail', kind: 'seg', tab: 'style', options: TRAILS, get: p => (p.fx && p.fx.trail) || 'short', set: (p, v) => setFx(p, { trail: v === 'short' ? undefined : v }) },
+);
+// a drop can play a note each time it lets a ball go: a metronome for the beat grid
+const DROP_SOUND = G('Voice',
+  { label: 'Sounds like', kind: 'voice', tab: 'sound', get: p => voiceOf(p).name || 'silent', set: (p, v) => setVoice(p, { name: v === 'silent' ? undefined : v }), hint: 'plays as each ball is let go: set a hi-hat for a metronome', none: true },
+  { label: 'Plays', kind: 'note', tab: 'sound', notes: VOICE_NOTES, get: p => voiceOf(p).note ?? 72, set: (p, v) => setVoice(p, { note: +v }), when: p => PITCHED.has(voiceOf(p).name) },
+  range('Volume', p => voiceOf(p).vol ?? 1, (p, v) => setVoice(p, { vol: v === 1 ? undefined : v }), 0, 2, 0.05, '×', { tab: 'sound', when: p => !!voiceOf(p).name }),
+);
+for (const [t, T] of Object.entries(TYPES)) {
+  if (['frame', 'plate', 'gate', 'lift'].includes(t) || t.startsWith('deco_')) continue;
+  if (t === 'ball') { T.fields = [...(T.fields || []), ...BALL_STYLE]; continue; }
+  if (t === 'drop') { T.fields = [...(T.fields || []), ...DROP_SOUND, ...BALL_STYLE]; continue; }
   T.fields = [...(T.fields || []), ...SOUND_FIELDS, ...STYLE_FIELDS];
+}
+
+// the part an engine event belongs to, for its voice and its hit effects
+export function eventPart(e, owner = {}) {
+  switch (e.type) {
+    case 'hit': return e.part || owner[e.id] || e.id || null;
+    case 'land': return owner[e.rail] || e.rail || null;
+    case 'limit': return e.rotor ? owner[e.rotor.id] || e.rotor.id : null;
+    case 'kick': case 'click': case 'flip': return owner[e.id] || e.id || null;
+    case 'catch': case 'twang': return owner[e.funnel] || e.funnel || null;
+    case 'portal': return owner[e.from] || e.from || null;
+    case 'spawn': return e.id || null;
+    default: return null;
+  }
 }
 
 // how many hosts a part rides on before the frame; a loop counts as the frame
@@ -1934,7 +1981,9 @@ export function compile(scene) {
     real: isReal(scene),
     // what each part sounds like and looks like, where it was changed
     voices: Object.fromEntries(parts.filter(p => p.voice).map(p => [p.id, p.voice])),
-    fx: Object.fromEntries(parts.filter(p => p.fx).map(p => [p.id, p.fx])),
+    // which part each rail, body, coil, funnel and drop belongs to, for sound and effects
+    owner: Object.fromEntries(Object.entries(out.own).flatMap(([pid, o]) => [...o.rails, ...o.rotors, ...o.helices, ...o.funnels, ...o.spawns, ...o.portals].map(id => [id, pid]))),
+    fx: Object.fromEntries(parts.map(p => [p.id, { ...fxDefault(p), ...p.fx }])),
   };
 }
 
