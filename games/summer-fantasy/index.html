@@ -165,6 +165,10 @@
   .msec .row{display:flex;gap:.45rem;flex-wrap:wrap}
   .msec .row .ghost{flex:1 1 auto}
   .msec p.note{font-size:12px;color:var(--dim);margin-top:.4rem;line-height:1.4}
+  #m-bpm{width:5.2rem;height:36px;border:1px solid var(--rule);border-radius:10px;padding:0 .55rem;font:600 14px var(--mono);background:#faf9f6;-webkit-user-select:text;user-select:text}
+  #m-from{flex:1;height:36px;border:1px solid var(--rule);border-radius:10px;padding:0 .5rem;font:600 13px var(--sans);background:#faf9f6}
+  .beatrow{display:flex;align-items:center;gap:.5rem;margin-top:.5rem;font-size:12.5px;color:var(--dim)}
+  #m-beat-sec .seg{margin-top:.5rem}
   #m-name,#comp-name,#comp-blurb{width:100%;height:42px;border:1px solid var(--rule);border-radius:12px;padding:0 .8rem;font:600 14px var(--sans);background:#faf9f6;-webkit-user-select:text;user-select:text}
   .keys{font-size:12px;color:var(--dim);line-height:1.7}
   .keys kbd{font:600 11px var(--mono);background:#f4f3ef;border:1px solid var(--rule);border-bottom-width:2px;border-radius:5px;padding:.05rem .35rem;color:var(--ink)}
@@ -330,6 +334,16 @@
       <h3>Physics</h3>
       <div class="seg small" id="m-phys"><button data-v="real">Real</button><button data-v="tuned">Tuned</button></div>
       <p class="note" id="m-phys-note"></p>
+    </div>
+    <div class="msec" id="m-beat-sec">
+      <h3>Beat grid</h3>
+      <div class="seg small" id="m-beat"><button data-v="on">On</button><button data-v="off">Off</button></div>
+      <div class="beatrow"><span>Tempo</span><input id="m-bpm" type="number" min="30" max="300" step="1" aria-label="Tempo in beats per minute"><span>BPM</span></div>
+      <div class="seg small" id="m-bar"><button data-v="2">2/4</button><button data-v="3">3/4</button><button data-v="4">4/4</button></div>
+      <div class="seg small" id="m-sub"><button data-v="1">Beats</button><button data-v="2">Eighths</button><button data-v="3">Triplets</button><button data-v="4">16ths</button></div>
+      <div class="beatrow"><span>From</span><select id="m-from" aria-label="The drop the beat is timed from"></select></div>
+      <div class="row" style="margin-top:.5rem"><button id="m-every" class="ghost">Drop one ball per bar</button></div>
+      <p class="note" id="m-beat-note"></p>
     </div>
     <div class="msec keys">
       <h3>Keys</h3>

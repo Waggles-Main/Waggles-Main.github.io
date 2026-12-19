@@ -5,6 +5,7 @@ import { World, BALL_R, DT } from './engine.js';
 import { StudioRenderer } from './studio.js';
 import { Sound } from './audio.js';
 import { compile, PRESETS, deserialize, rotorAt, isReal } from './scene.js';
+import { beatOf, beatLines, beatSource } from './beat.js';
 import { Editor } from './editor.js';
 
 const q = new URLSearchParams(location.search);
@@ -379,7 +380,7 @@ function tap(g) {
   for (const r of app.world.rotors) {
     if (r.def.kind !== 'pendulum') continue;
     const c = r.world(r.def.vis.disc[0], r.def.vis.disc[1], [0, 0]);
-    if (Math.hypot(wx - c[0], wy - c[1]) < r.def.vis.discR + 6) { r.omega += (wx < c[0] ? 1 : -1) * 2.2; return; }
+    if (Math.hypot(wx - c[0], wy - c[1]) < r.def.vis.discR + 6) { r.spin((wx < c[0] ? 1 : -1) * 2.2); return; }
   }
   app.follow = null;
 }
@@ -506,6 +507,7 @@ function syncMenu() {
   const hasFrame = app.scene.parts.some(p => p.type === 'frame');
   $('m-frame-row').hidden = !hasFrame;
   for (const b of document.querySelectorAll('#m-frame button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'hide') === !!app.scene.hideFrame));
+  syncBeat();
   const real = isReal(app.scene);
   for (const b of document.querySelectorAll('#m-phys button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'real') === real));
   $('m-phys-note').textContent = real
@@ -527,6 +529,38 @@ function setPhysics(v) {
   toast(v === 'real' ? 'Real physics: nothing guides the balls' : 'Tuned physics: tracks catch and guide the balls');
 }
 for (const b of document.querySelectorAll('#m-phys button')) b.onclick = () => setPhysics(b.dataset.v);
+
+// the beat grid: kept with the machine, so a song stays lined up with its parts
+function syncBeat() {
+  const B = beatOf(app.scene), src = beatSource(app.scene);
+  for (const b of document.querySelectorAll('#m-beat button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'on') === B.on));
+  for (const b of document.querySelectorAll('#m-bar button')) b.setAttribute('aria-pressed', String(+b.dataset.v === B.bar));
+  for (const b of document.querySelectorAll('#m-sub button')) b.setAttribute('aria-pressed', String(+b.dataset.v === B.sub));
+  if (document.activeElement !== $('m-bpm')) $('m-bpm').value = B.bpm;
+  const srcs = app.scene.parts.filter(p => p.type === 'drop' || p.type === 'ball');
+  $('m-from').innerHTML = srcs.map(p => `<option value="${p.id}" ${src && src.id === p.id ? 'selected' : ''}>${p.name || (p.type === 'drop' ? 'Ball drop ' : 'Ball ') + p.id.replace(/^\D+/, '')}</option>`).join('') || '<option value="">No drop yet</option>';
+  $('m-from').disabled = !srcs.length;
+  $('m-every').disabled = !src || src.type !== 'drop';
+  const bar = (60 / B.bpm) * B.bar;
+  $('m-beat-note').textContent = !src
+    ? 'Add a ball drop: the lines start where it lets a ball go.'
+    : `Each line is where a ball from that drop is on the beat. Turn on the grid (G) and a string, bell or pad snaps its top onto the nearest line. One bar is ${bar.toFixed(2)} s; a fall of 1000 px takes about 0.45 s, so fast notes sit close together near the top.`;
+}
+function setBeat(o) {
+  app.scene.beat = { ...beatOf(app.scene), ...o };
+  app.markDirty(); editor.commit(); syncMenu();
+}
+for (const b of document.querySelectorAll('#m-beat button')) b.onclick = () => { setBeat({ on: b.dataset.v === 'on' }); if (b.dataset.v === 'on' && !editor.grid) editor.setGrid(true); };
+for (const b of document.querySelectorAll('#m-bar button')) b.onclick = () => setBeat({ bar: +b.dataset.v });
+for (const b of document.querySelectorAll('#m-sub button')) b.onclick = () => setBeat({ sub: +b.dataset.v });
+$('m-bpm').onchange = () => { const v = Math.round(+$('m-bpm').value); if (Number.isFinite(v)) setBeat({ bpm: Math.max(30, Math.min(300, v)) }); else syncBeat(); };
+$('m-from').onchange = () => setBeat({ from: $('m-from').value || null });
+$('m-every').onclick = () => {
+  const B = beatOf(app.scene), src = beatSource(app.scene); if (!src || src.type !== 'drop') return;
+  const p = app.scene.parts.find(q => q.id === src.id), every = Math.round((60 / B.bpm) * B.bar * 1000) / 1000;
+  p.every = every; app.markDirty(); editor.commit(); syncMenu();
+  toast(`The drop lets a ball go every ${every} s: one per bar`);
+};
 $('phys').onclick = () => setPhysics(isReal(app.scene) ? 'tuned' : 'real');
 // every part's physical shape, drawn in red
 function setBounds(on) {
@@ -630,6 +664,8 @@ function frame(now) {
     box: build ? editor.box : null,
     glue: build ? editor.glueAim : null,
     sockets: build ? editor.dragSockets : null,
+    grid: build && editor.grid,
+    beat: build ? beatLines(app.scene) : null,
     mountedBonds: build ? editor.mountedBonds() : null,
     overlay: refImg && refImg.complete ? c => { c.globalAlpha = refAlpha; c.drawImage(refImg, 0, 0, 1737, 1158); c.globalAlpha = 1; } : null,
   });

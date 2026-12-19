@@ -474,7 +474,7 @@ const endField = (key, label, opts) => ({
   get: p => (p[key] && p[key].type) || 'auto',
   set: (p, v) => { p[key] = v === 'drop' || v === 'stop' ? { type: v, e: 0.3 } : { type: v }; },
 });
-const colorField = list => ({ label: 'Colour', kind: 'seg', options: list, get: p => p.color, set: (p, v) => { p.color = v; } });
+const colorField = list => ({ label: 'Paint', kind: 'seg', tab: 'style', options: list, get: p => p.color, set: (p, v) => { p.color = v; } });
 const WIRE_COLORS = [['white', 'White'], ['teal', 'Teal']];
 const range = (label, get, set, min, max, step, unit = '', extra = {}) => ({ label, kind: 'range', get, set, min, max, step, unit, ...extra });
 // put fields under a heading in the inspector
@@ -498,7 +498,7 @@ const feelFields = d => G('Feel',
 );
 
 const coilFields = (get, { colour = true } = {}) => G('Coil',
-  ...(colour ? [{ label: 'Colour', kind: 'seg', options: [['white', 'White'], ['teal', 'Teal'], ['whisk', 'Orange']], get: p => get(p).color || 'white', set: (p, v) => { get(p).color = v; } }] : []),
+  ...(colour ? [{ label: 'Paint', kind: 'seg', tab: 'style', options: [['white', 'White'], ['teal', 'Teal'], ['whisk', 'Orange']], get: p => get(p).color || 'white', set: (p, v) => { get(p).color = v; } }] : []),
   range('Turns', p => get(p).turns, (p, v) => { get(p).turns = v; }, 1.5, 24, 0.5),
   range('Height', p => Math.round(get(p).bottom - get(p).top), (p, v) => { get(p).bottom = get(p).top + v; }, 50, 1000, 5, ' px'),
   range('Width', p => get(p).coilR, (p, v) => { const h = get(p); h.coilR = v; h.R = Math.max(3, Math.round(v * 0.25)); }, 12, 40, 1, ' px'),
@@ -570,6 +570,44 @@ function bodyDef(p, o) {
   for (const m of o.masses || []) d.masses.push(m);
   return d;
 }
+// ---- a pendulum: a heavy disc hanging from a pivot, with a twin-bar tent
+// on top for a ball to land on (the randomizer), or a plain bob to knock
+function pendGeo(p) {
+  const x = p.x, y = p.y, top = y - p.lift, h = p.w / 2;
+  return { disc: [x, y + p.rod], apex: [x, top], left: pt(x - h, top + p.peak), right: pt(x + h, top + p.peak) };
+}
+export function pendulumDef(p) {
+  const g = pendGeo(p), tent = p.style !== 'plain', m = p.weight, R = p.bob;
+  const free = p.swing >= 180, sw = p.swing * D;
+  const d = {
+    id: p.id, kind: 'pendulum', pivot: [p.x, p.y],
+    masses: [{ x: g.disc[0], y: g.disc[1], m, I: 0.5 * m * R * R }, { x: p.x, y: (p.y + g.disc[1] - R) / 2, m: 0.1 }],
+    damp: p.friction ?? 0.22, min: free ? undefined : -sw, max: free ? undefined : sw, eMin: 0.5, eMax: 0.5,
+    shapes: [{ type: 'circle', c: g.disc, r: R, e: p.e ?? 0.4, mu: 0.3, mat: 'lever' }],
+    reach: Math.max(p.rod + R, tent ? Math.hypot(p.w / 2, p.lift) : 0) + 40,
+    strikeShapes: true,
+    vis: { disc: g.disc, discR: R, color: p.color || 'orange', lower: 24 },
+  };
+  if (tent) {
+    // the bars a ball rides sit a little below the drawn ones, between the twin bars
+    const lift = 8.4, L = [g.left[0], g.left[1] + lift], A = [g.apex[0], g.apex[1] + lift], Rr = [g.right[0], g.right[1] + lift];
+    d.masses.push({ x: g.apex[0], y: g.apex[1] + 12, m: 0.35 });
+    d.shapes.push({ type: 'seg', a: L, b: A, r: 3, e: 0.2, mu: 0.15, mat: 'paddle' }, { type: 'seg', a: A, b: Rr, r: 3, e: 0.2, mu: 0.15, mat: 'paddle' });
+    Object.assign(d.vis, { left: g.left, apex: g.apex, right: g.right });
+  } else d.shapes.push({ type: 'seg', a: [p.x, p.y + 6], b: [g.disc[0], g.disc[1] - R], r: 2.5, e: 0.3, mu: 0.3, mat: 'lever' });
+  return d;
+}
+// a stored pendulum (Summer Fantasy's) made adjustable, keeping its shape
+function pendFromRotor(p) {
+  const r = rotorAt(p), v = r.vis;
+  Object.assign(p, {
+    x: r.pivot[0], y: r.pivot[1], style: 'tent', rod: r1(v.disc[1] - r.pivot[1]), bob: r1(v.discR), weight: r.masses[0].m,
+    w: r1(v.right[0] - v.left[0]), lift: r1(r.pivot[1] - v.apex[1]), peak: r1(Math.max(0, (v.left[1] + v.right[1]) / 2 - v.apex[1])),
+    swing: r1(r.max / D), friction: r.damp, color: 'orange',
+  });
+  delete p.rotor; delete p.size;
+}
+
 // torque of gravity on a body lying as built, plus balls at given points
 const torqueAt = (d, balls = []) => d.masses.reduce((t, m) => t + m.m * (m.x - d.pivot[0]), 0) + balls.reduce((t, q) => t + (q[0] - d.pivot[0]), 0);
 
@@ -1032,14 +1070,62 @@ export const TYPES = {
     fields: basketFields(p => p.funnel),
   },
 
-  pendulum: rotorPart('Pendulum', 'Motion', 'P', 'PC', 'A randomizer: whichever way it leans when a ball lands decides where the ball goes.', G('Swing',
-    range('Weight', p => p.rotor.masses[0].m, (p, v) => {
-      const m = p.rotor.masses[0], R = (p.rotor.vis && p.rotor.vis.discR) || 40;
-      m.m = v; m.I = 0.5 * v * R * R;
-    }, 1, 10, 0.5, '', { hint: 'heavier swings slower and kicks harder' }),
-    frictionField,
-    sizeField,
-  )),
+  pendulum: {
+    label: 'Pendulum', cat: 'Motion', prefix: 'P',
+    blurb: 'A heavy disc on a pivot. With a tent on top it is a randomizer: whichever way it leans when a ball lands decides where the ball goes. As a plain bob a ball knocks it swinging, and it strikes whatever hangs in its way.',
+    create: (x, y) => ({ x, y, style: 'tent', rod: 72, bob: 40, weight: 4, w: 130, lift: 50, peak: 6, swing: 40, friction: 0.22, color: 'orange' }),
+    // Summer Fantasy's own three are kept exactly as built (a stored body)
+    move(p, dx, dy) { if (p.rotor) shiftRotor(p.rotor, dx, dy); else { p.x = r1(p.x + dx); p.y = r1(p.y + dy); } },
+    flip(p) { if (p.rotor) flipRotor(p.rotor); },
+    compile(p, out) {
+      if (p.rotor) { const d = rotorAt(p); d.id = p.id; out.rotor(p, d); }
+      else out.rotor(p, pendulumDef(p));
+    },
+    ends: () => [],
+    handles(p) {
+      if (p.rotor) return [];
+      const g = pendGeo(p), hs = [{ key: 'bob', x: g.disc[0], y: g.disc[1] }];
+      if (p.style !== 'plain') hs.push({ key: 'left', x: g.left[0], y: g.left[1] }, { key: 'apex', x: g.apex[0], y: g.apex[1], small: true }, { key: 'right', x: g.right[0], y: g.right[1] });
+      return hs;
+    },
+    drag(p, key, x, y) {
+      if (key === 'bob') { p.rod = Math.round(Math.max(p.bob + 8, Math.min(320, y - p.y))); return `rod ${p.rod} px`; }
+      if (key === 'apex') { p.lift = Math.round(Math.max(14, Math.min(160, p.y - y))); return `${p.lift} px above the pivot`; }
+      p.w = Math.round(Math.max(50, Math.min(320, 2 * Math.abs(x - p.x))));
+      p.peak = Math.round(Math.max(0, Math.min(60, y - (p.y - p.lift))));
+      return `${p.w} px wide · ends ${p.peak} px below the peak`;
+    },
+    fields: [
+      // the stored kind, until it is made adjustable
+      ...G('Swing',
+        range('Weight', p => p.rotor.masses[0].m, (p, v) => {
+          const m = p.rotor.masses[0], R = (p.rotor.vis && p.rotor.vis.discR) || 40;
+          m.m = v; m.I = 0.5 * v * R * R;
+        }, 1, 10, 0.5, '', { hint: 'heavier swings slower and kicks harder', when: p => !!p.rotor }),
+        { ...frictionField, when: p => !!p.rotor },
+        { ...sizeField, when: p => !!p.rotor },
+        { kind: 'buttons', when: p => !!p.rotor, items: [['Make it adjustable', p => pendFromRotor(p)]] },
+      ),
+      // the adjustable kind
+      ...G('Pendulum',
+        { label: 'Style', kind: 'seg', options: [['tent', 'Randomizer tent'], ['plain', 'Plain bob']], get: p => p.style || 'tent', set: (p, v) => { p.style = v; if (v === 'plain' && p.swing <= 40) p.swing = 70; }, when: p => !p.rotor },
+        range('Rod', p => p.rod, (p, v) => { p.rod = v; }, 20, 320, 2, ' px', { hint: 'from the pivot to the middle of the bob', when: p => !p.rotor }),
+        range('Bob size', p => p.bob, (p, v) => { p.bob = v; }, 8, 80, 1, ' px', { when: p => !p.rotor }),
+        range('Bob weight', p => p.weight, (p, v) => { p.weight = v; }, 0.3, 12, 0.1, '', { hint: 'heavier swings slower and kicks harder', when: p => !p.rotor }),
+      ),
+      ...G('Tent',
+        range('Width', p => p.w, (p, v) => { p.w = v; }, 50, 320, 2, ' px', { when: p => !p.rotor && p.style !== 'plain' }),
+        range('Height', p => p.lift, (p, v) => { p.lift = v; }, 14, 160, 1, ' px', { hint: 'peak above the pivot', when: p => !p.rotor && p.style !== 'plain' }),
+        range('Slope', p => p.peak, (p, v) => { p.peak = v; }, 0, 60, 1, ' px', { hint: 'how far the ends sit below the peak', when: p => !p.rotor && p.style !== 'plain' }),
+      ),
+      ...G('Feel',
+        range('Swings up to', p => p.swing, (p, v) => { p.swing = v; }, 5, 180, 1, '°', { hint: 'each way, against its stops. 180 swings all the way round', when: p => !p.rotor }),
+        range('Swing friction', p => p.friction ?? 0.22, (p, v) => { p.friction = v; }, 0.02, 2, 0.02, '', { when: p => !p.rotor }),
+        range('Bounce', p => p.e ?? 0.4, (p, v) => { p.e = v; }, 0, 0.9, 0.02, '', { hint: 'off the bob', when: p => !p.rotor }),
+        { ...colorField([['orange', 'Orange'], ['teal', 'Teal'], ['lever', 'Yellow']]), when: p => !p.rotor },
+      ),
+    ],
+  },
 
   lever: {
     label: 'Lever', cat: 'Motion', prefix: 'L', blurb: 'Single-pivot lever with customizable arms: set each arm’s angle, length, and end item (hook, cup, striker, or weight). Drag arm tips on the canvas to aim.',
@@ -1092,7 +1178,7 @@ export const TYPES = {
       { kind: 'info', text: leverCheck, when: p => isLever(p) },
       { kind: 'arms', when: p => !!p.arms },
       ...G('Swing',
-        range('Size', p => p.size || 1, (p, v) => { p.size = v === 1 ? undefined : v; }, 0.5, 2.5, 0.05, '×', { hint: 'scales the whole lever around its pivot' }),
+        range('Size', p => p.size || 1, (p, v) => { p.size = v === 1 ? undefined : v; }, 0.5, 2.5, 0.05, '×', { hint: 'scales the whole lever, weights and all. Set each arm on its own instead; put this back to 1', when: p => !p.arms || (p.size && p.size !== 1) }),
         range('Min angle', p => p.min ?? -16, (p, v) => { p.min = Math.min(v, (p.max ?? 28) - 2); }, -90, 60, 1, '°', { when: p => !!p.arms }),
         range('Max angle', p => p.max ?? 28, (p, v) => { p.max = Math.max(v, (p.min ?? -16) + 2); }, -60, 90, 1, '°', { when: p => !!p.arms }),
         range('Swing friction', p => (p.rotor ? p.rotor.damp : p.damp ?? 0.55), (p, v) => { if (p.rotor) p.rotor.damp = v; else p.damp = v; }, 0.05, 2, 0.05),
@@ -1571,7 +1657,7 @@ export const TYPES = {
     move(p, dx, dy) { p.x += dx; p.y += dy; },
     compile(p, out) { out.spawn(p, { id: p.id, x: p.x, y: p.y, every: p.every }); },
     ends: p => [{ x: p.x, y: p.y, kind: 'drop' }],
-    fields: [range('Every', p => p.every, (p, v) => { p.every = v; }, 0.3, 5, 0.1, ' s', { hint: 'how often it lets the next ball go' })],
+    fields: [range('Every', p => p.every, (p, v) => { p.every = v; }, 0.3, 8, 0.05, ' s', { hint: 'how often it lets the next ball go' })],
   },
 
   ball: {
@@ -1732,7 +1818,7 @@ function builder() {
 }
 
 // ---- glue: a moving part that is one body by itself can ride on another
-const GLUABLE = ['seesaw', 'spinner', 'dumper', 'flipper', 'lever'];
+const GLUABLE = ['seesaw', 'spinner', 'dumper', 'flipper', 'lever', 'pendulum'];
 const glueField = { label: 'Glued to', kind: 'mount', hint: 'glued to a moving part, it rides along on it and adds its weight' };
 const jointField = {
   label: 'Joint', kind: 'seg', options: [['pin', 'Pinned'], ['weld', 'Stuck']],
@@ -1740,6 +1826,41 @@ const jointField = {
   hint: 'pinned, it still turns on its own pin; stuck, it is one body with the part',
 };
 for (const t of GLUABLE) { const T = TYPES[t]; T.glue = true; T.fields = [...(T.fields || []), ...G('Mounting', glueField, jointField)]; }
+
+// ---- every part's inspector has three tabs: Physics, Sound and Style
+export const VOICES = [
+  ['natural', 'Its own sound'], ['piano', 'Piano'], ['marimba', 'Marimba'], ['xylo', 'Xylophone'], ['glock', 'Glockenspiel'],
+  ['bell', 'Bell'], ['kalimba', 'Kalimba'], ['pluck', 'Guitar pluck'], ['steeldrum', 'Steel drum'], ['wood', 'Wood block'],
+  ['kick', 'Kick drum'], ['snare', 'Snare'], ['tom', 'Tom'], ['hat', 'Hi-hat'], ['clap', 'Clap'], ['blip', 'Synth blip'], ['silent', 'Silent'],
+];
+export const PITCHED = new Set(['piano', 'marimba', 'xylo', 'glock', 'bell', 'kalimba', 'pluck', 'steeldrum', 'wood', 'tom', 'blip']);
+export const VOICE_NOTES = Array.from({ length: 49 }, (_, i) => 36 + i);   // C2 to C6
+export const SWATCHES = ['#ff5722', '#f59e0b', '#facc15', '#22c55e', '#14b8a6', '#0ea5e9', '#6366f1', '#a855f7', '#ec4899', '#f8fafc', '#64748b', '#1c1c1e'];
+// which tab a field sits on: sound and look settings, or (the rest) physics
+export const tabOf = fd => fd.tab || (fd.kind === 'note' || /^(note|tone|snare wires|ding|kind|ratchet click)$/i.test(fd.label || '') ? 'sound'
+  : /colou?r|paint/i.test(fd.label || '') ? 'style' : 'physics');
+const tidy = o => { for (const k in o) if (o[k] === undefined) delete o[k]; return Object.keys(o).length ? o : undefined; };
+const setVoice = (p, o) => { const v = tidy({ ...(p.voice || {}), ...o }); if (v) p.voice = v; else delete p.voice; };
+const setFx = (p, o) => { const v = tidy({ ...(p.fx || {}), ...o }); if (v) p.fx = v; else delete p.fx; };
+const voiceOf = p => p.voice || {}, fxOf = p => p.fx || {};
+const SOUND_FIELDS = G('Voice',
+  { label: 'Sounds like', kind: 'voice', tab: 'sound', get: p => voiceOf(p).name || 'natural', set: (p, v) => setVoice(p, { name: v === 'natural' ? undefined : v }),
+    hint: 'whatever it is made of, a ball hitting it plays this' },
+  { label: 'Plays', kind: 'note', tab: 'sound', notes: VOICE_NOTES, get: p => voiceOf(p).note ?? 72, set: (p, v) => setVoice(p, { note: +v }), when: p => PITCHED.has(voiceOf(p).name) },
+  range('Volume', p => voiceOf(p).vol ?? 1, (p, v) => setVoice(p, { vol: v === 1 ? undefined : v }), 0, 2, 0.05, '×', { tab: 'sound', when: p => voiceOf(p).name !== 'silent' }),
+);
+const STYLE_FIELDS = G('Effects',
+  { label: 'Custom colour', kind: 'color', tab: 'style', get: p => fxOf(p).color || null, set: (p, v) => setFx(p, { color: v || undefined }), hint: 'any colour for this part; Default puts its own back' },
+  { label: 'Glow when hit', kind: 'seg', tab: 'style', options: [['on', 'On'], ['off', 'Off']], get: p => (fxOf(p).glow === false ? 'off' : 'on'), set: (p, v) => setFx(p, { glow: v === 'off' ? false : undefined }) },
+  { label: 'Hit effect', kind: 'seg', tab: 'style', options: [['sparks', 'Sparks'], ['confetti', 'Confetti'], ['rings', 'Rings'], ['notes', 'Notes'], ['none', 'None']],
+    get: p => fxOf(p).burst || 'sparks', set: (p, v) => setFx(p, { burst: v === 'sparks' ? undefined : v }) },
+);
+// off until the inspector draws its three tabs and the sound and look are wired up
+export const THREE_TABS = false;
+if (THREE_TABS) for (const [t, T] of Object.entries(TYPES)) {
+  if (T.kit || ['frame', 'lift', 'drop', 'ball'].includes(t)) continue;
+  T.fields = [...(T.fields || []), ...SOUND_FIELDS, ...STYLE_FIELDS];
+}
 
 // how many hosts a part rides on before the frame; a loop counts as the frame
 export function depthOf(parts, p) {
@@ -1811,6 +1932,9 @@ export function compile(scene) {
     respawnRail: out.lift && out.lift.pickup ? out.lift.pickup : null,
     own: out.own,
     real: isReal(scene),
+    // what each part sounds like and looks like, where it was changed
+    voices: Object.fromEntries(parts.filter(p => p.voice).map(p => [p.id, p.voice])),
+    fx: Object.fromEntries(parts.filter(p => p.fx).map(p => [p.id, p.fx])),
   };
 }
 
@@ -2266,7 +2390,7 @@ export const CORE_COMPONENTS = [
           { angle: -135, len: 48, end: 'weight', weight: 0.65, r: 10, solid: false },
         ],
       },
-      { type: 'chime', x: -106, y: -90, len: 195, w: 20, note: 76 },
+      { type: 'chime', x: -103, y: -90, len: 195, w: 20, note: 76 },
     ],
   },
   {

@@ -8,8 +8,24 @@ import {
   nearestOnPoly, NOTES, noteName, SNAP_PX, lineTrack, slopeText, woodPts, remount, rotorAt, strikeHead, isLever,
   riders, pivotOf, mountSockets, attachPoints, packComponent, instantiateComponent,
 } from './scene.js';
+import { beatLines, soundRef } from './beat.js';
 
 const GRID = 25;
+const snapTo = v => Math.round(v / GRID) * GRID;
+// the point of a part that lands on a grid point when it is dragged with the
+// grid on: a track's first end, a coil's top, a pivot, a centre
+function gridRef(p) {
+  if (p.pts && p.pts.length && p.type !== 'string') return p.pts[0];
+  if (p.coil) return [p.coil.cx, p.coil.top];
+  if (p.funnel) return p.funnel.base;
+  if (p.rotor) return p.rotor.pivot;
+  const T = TYPES[p.type];
+  if (T && T.glue) { try { return pivotOf(p); } catch { /* not built yet */ } }
+  if (p.type === 'string' && p.pts) return [(p.pts[0][0] + p.pts[1][0]) / 2, (p.pts[0][1] + p.pts[1][1]) / 2];
+  if (p.x != null) return [p.x, p.y];
+  if (p.cx != null) return [p.cx, p.top];
+  return null;
+}
 const D = Math.PI / 180;
 
 // lock a line from (ax, ay) to (x, y) to whole 5 degree steps: always with
@@ -289,9 +305,41 @@ export class Editor {
   // what the renderer draws behind the selected parts
   outline() {
     const ps = this.selected(); if (!ps.length) return null;
-    const out = { lines: [], circles: [], polys: [], rings: [] };
+    const out = { lines: [], circles: [], polys: [], rings: [], swings: [] };
     for (const p of ps) this.outlineOf(p, out);
+    if (ps.length === 1) this.swingOf(ps[0], out.swings);
     return out;
+  }
+  // how far a part's moving body can swing: its stops, its arm tips' paths and
+  // where it sits now (a single part only, so a group stays readable)
+  swingOf(p, list) {
+    const { layout, world } = this.app, own = layout.own[p.id];
+    if (!own) return;
+    for (const id of own.rotors) {
+      const r = world.rotorById[id];
+      if (!r || !Number.isFinite(r.min) || !Number.isFinite(r.max) || r.max - r.min >= 2 * Math.PI - 0.01) continue;
+      const d = r.def, v = d.vis || {}, [qx, qy] = d.pivot;
+      // the tips, in the frame the part was built in
+      const tips = [];
+      for (const [, b] of v.bars || []) tips.push(b);
+      for (const st of v.strikers || []) tips.push(st);
+      for (const c of v.discs || []) tips.push(c);
+      if (v.disc) tips.push(v.disc);
+      if (!tips.length && v.arm) tips.push(v.arm[0], v.arm[v.arm.length - 1]);
+      if (!tips.length) for (const sh of d.shapes || []) if (sh.type === 'seg') tips.push(sh.a, sh.b);
+      const arms = [];
+      for (const t of tips) {
+        const len = Math.hypot(t[0] - qx, t[1] - qy);
+        if (len < 12) continue;
+        const a0 = Math.atan2(t[1] - qy, t[0] - qx);
+        if (!arms.some(o => Math.abs(o.len - len) < 4 && Math.abs(o.a0 - a0) < 0.05)) arms.push({ len, a0 });
+      }
+      if (!arms.length) continue;
+      arms.sort((u, w) => w.len - u.len);
+      // a part glued to another swings against its host's angle
+      const base = r.parent ? r.parent.theta : 0;
+      list.push({ x: r.px, y: r.py, base, min: r.min, max: r.max, theta: r.theta - base, arms: arms.slice(0, 4) });
+    }
   }
   outlineOf(p, out = { lines: [], circles: [], polys: [], rings: [] }) {
     const { layout, world } = this.app, own = layout.own[p.id];
@@ -508,9 +556,9 @@ export class Editor {
           if (n.d < bd) { bd = n.d; s = { dx: n.x - lone.x, dy: n.y - lone.y, at: { x: n.x, y: n.y } }; }
         }
       }
-      this.snap = null;
+      this.snap = null; this.beatAt = null;
       if (s) { dx += s.dx; dy += s.dy; this.snap = s.at; }
-      else if (this.grid) { dx = Math.round(dx / GRID) * GRID; dy = Math.round(dy / GRID) * GRID; }
+      else if (this.grid) [dx, dy] = this.gridMove(d.orig, dx, dy);
       const moving = new Set(d.orig.map(o => o.id));
       const lead = this.multi ? null : this.part();
       const origLead = lead ? d.orig.find(o => o.id === lead.id) : null;
@@ -532,7 +580,8 @@ export class Editor {
       d.aim = aim;
       this.glueAim = d.aim;
       const aimTxt = d.aim && GLUE_SAY[d.aim.kind](d.aim.name);
-      this.app.readout(aimTxt || (this.snap ? (lone && lone.type === 'ball' ? 'On the track' : 'Joined') : d.orig.length > 1 ? `${d.orig.length} parts` : null), sx, sy);
+      const onBeat = this.beatAt && `On the beat: ${this.beatAt.sub ? 'between beats' : 'bar ' + this.beatAt.bar + ', beat ' + this.beatAt.beat} (${this.beatAt.t.toFixed(3)} s)`;
+      this.app.readout(aimTxt || onBeat || (this.snap ? (lone && lone.type === 'ball' ? 'On the track' : 'Joined') : d.orig.length > 1 ? `${d.orig.length} parts` : null), sx, sy);
       this.app.markDirty();
     } else if (d.kind === 'handle') {
       let tx = x, ty = y;
@@ -796,6 +845,25 @@ export class Editor {
     const moving = new Set(ps.map(p => p.id));
     for (const p of ps) { const [mx, my] = this.inFrame(p, dx, dy, moving); movePart(p, mx, my); }
     this.app.markDirty(); this.commit();
+  }
+  // with the grid on, the dragged part's own point (gridRef) lands on a grid
+  // point, not just moves in whole grid steps; with the beat grid on, a part a
+  // falling ball strikes lands with its top on the nearest beat line
+  gridMove(orig, dx, dy) {
+    const lead = (this.sel && orig.find(o => o.id === this.sel)) || orig[0];
+    if (!lead || lead.on) return [snapTo(dx), snapTo(dy)];
+    const B = beatLines(this.scene), sr = B && soundRef(lead), ref = sr || gridRef(lead);
+    if (!ref) return [snapTo(dx), snapTo(dy)];
+    let tx = ref[0] + dx, ty = ref[1] + dy;
+    if (sr) {
+      // under the drop: line it up with the fall
+      tx = Math.abs(tx - B.x) < 40 ? B.x : snapTo(tx);
+      let best = null;
+      for (const l of B.lines) if (!best || Math.abs(l.y - ty) < Math.abs(best.y - ty)) best = l;
+      ty = best ? best.y : snapTo(ty);
+      this.beatAt = best;
+    } else { tx = snapTo(tx); ty = snapTo(ty); }
+    return [Math.round((tx - ref[0]) * 10) / 10, Math.round((ty - ref[1]) * 10) / 10];
   }
   setGrid(on) { this.grid = on; this.app.store.set('sf.grid', on ? '1' : '0'); this.sync(); this.app.toast(on ? 'Snapping to the grid' : 'Free placement'); }
 

@@ -15,6 +15,7 @@ import {
   leverCheck, isReal, rotorAt, strikeHead, migrate, remount,
   mountSockets, packComponent, instantiateComponent, flipTrackSide, isTrackSideFlipped,
 } from '../js/scene.js';
+import { beatLines, soundRef } from '../js/beat.js';
 
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
@@ -800,6 +801,71 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   };
   const dw = dropWire();
   ok(dw.bounced && dw.maxY < 490, `Real mode ball bounces off top wire back of a flipped track (maxY=${dw.maxY.toFixed(0)})`);
+}
+
+// ---- 30. the pendulum, rebuilt from numbers
+{
+  // the tent: a ball landing on it goes one way or the other
+  let L = 0, Rt = 0;
+  const seen = new Map();
+  runParts(t => { newPart(t, 'pendulum', 500, 500); newPart(t, 'drop', 500, 330).every = 1.1; }, 40, 3, 5, w => {
+    for (const b of w.balls) { if (b.y < 420) seen.set(b, false); else if (b.y > 620 && seen.get(b) === false) { seen.set(b, true); if (b.x < 500) L++; else Rt++; } }
+  });
+  ok(L >= 5 && Rt >= 5, `the randomizer tent sends balls both ways (${L} left, ${Rt} right)`);
+  // a plain bob, knocked by a ball rolling into it, strikes a bell beside it
+  const r = runParts(t => {
+    const p = newPart(t, 'pendulum', 500, 400); Object.assign(p, { style: 'plain', swing: 70, rod: 120, bob: 26, weight: 1.5 });
+    newPart(t, 'bell', 580, 520).r = 22;
+    t.parts.push({ id: 'T1', type: 'track', color: 'white', pts: [[330, 380], [470, 500]], start: { type: 'auto' }, end: { type: 'open' }, autoPosts: true });
+    newPart(t, 'ball', 340, 360); newPart(t, 'drop', 3000, 100).every = 99;
+  }, 3);
+  ok(r.ev.some(e => e.type === 'hit' && e.mat === 'bell') && r.nan === 0, 'a plain bob knocked by a ball swings into a bell and rings it');
+  // its handles: drag the bob down, pull the tent wider
+  const p = { id: 'P9', type: 'pendulum', ...TYPES.pendulum.create(500, 500) };
+  TYPES.pendulum.drag(p, 'bob', 500, 640); TYPES.pendulum.drag(p, 'right', 600, 460);
+  ok(p.rod === 140 && p.w === 200 && p.peak === 10, `drag the bob for a longer rod (${p.rod}), a tent end for width and slope (${p.w}, ${p.peak})`);
+  // Summer Fantasy's own, made adjustable, keeps its shape
+  const sf = fromLayout(makeLayout()), pc = sf.parts.find(q => q.id === 'PC');
+  const before = compile({ ...sf, parts: [pc] }).rotors[0];
+  TYPES.pendulum.fields.find(f => f.kind === 'buttons').items[0][1](pc);
+  const after = compile({ ...sf, parts: [pc] }).rotors[0];
+  const pts = d => [d.pivot, d.vis.disc, d.vis.apex, d.vis.left, d.vis.right];
+  const worst = Math.max(...pts(before).map((q, i) => Math.hypot(q[0] - pts(after)[i][0], q[1] - pts(after)[i][1])));
+  ok(!pc.rotor && worst < 3 && Math.abs(after.max - before.max) < 0.002, `Summer Fantasy's centre pendulum made adjustable keeps its shape (within ${worst.toFixed(1)} px)`);
+  // glued to a spinner, it swings from the spinner's arm
+  const g = runParts(t => { const h = newPart(t, 'spinner', 500, 300); const q = newPart(t, 'pendulum', 549.5, 349.5); Object.assign(q, { style: 'plain', rod: 60, bob: 16, weight: 0.8, swing: 180 }); q.on = h.id; newPart(t, 'drop', 3000, 100).every = 99; }, 1.5);
+  ok(g.w.rigs.length === 1 && g.w.rigs[0].bodies.length === 2 && g.w.rotors.every(o => Number.isFinite(o.theta)), 'a plain pendulum glued to a spinner swings from its arm');
+}
+
+// ---- 31. the ready-made components do what they say
+{
+  for (const [id, mat] of [['core_striker_bell', 'bell'], ['core_hammer_chime', 'chime']]) {
+    const c = CORE_COMPONENTS.find(q => q.id === id);
+    const r = runParts(t => { const ps = instantiateComponent(t, c, 500, 500); const d = rotorAt(ps[0]); newPart(t, 'drop', d._catchPt[0], d._catchPt[1] - 150).every = 1.5; }, 8, 4);
+    const n = r.ev.filter(e => e.type === 'hit' && e.mat === mat).length;
+    ok(n >= 4, `${c.name}: a ball in the catch swings the striker into the ${mat} (${n} strikes)`);
+  }
+}
+
+// ---- 32. the beat grid: strings set on its lines play on the beat
+{
+  const t = { v: 1, name: 't', origin: 'blank', parts: [], balls: 0, minBalls: 0, beat: { on: true, bpm: 120, bar: 4, sub: 4 } };
+  newPart(t, 'drop', 500, 100).every = 9;
+  const B = beatLines(t), want = [];
+  for (const l of B.lines.slice(1, 6)) {
+    const p = newPart(t, 'string', 500, 0); p.pass = true;
+    const sr = soundRef(p); movePart(p, 500 - sr[0], l.y - sr[1]); want.push([p.id, l.t]);
+  }
+  const w = new World(compile(t), { seed: 2 }); w.populate(1);
+  let tt = 0, t0 = null; const got = {};
+  for (let k = 0; k < 2 / DT; k++) {
+    w.step(DT); tt += DT;
+    for (const e of w.events) { if (e.type === 'spawn' && t0 == null) t0 = tt; if (e.type === 'hit' && e.mat === 'string' && !(e.id in got)) got[e.id] = tt - t0; }
+    w.events.length = 0;
+  }
+  const worst = Math.max(...want.map(([id, tw]) => (got[id] == null ? 1 : Math.abs(got[id] - tw))));
+  ok(worst < 0.004, `five pass-through strings on the 16th-note lines at 120 BPM each play within ${(worst * 1000).toFixed(1)} ms of their beat`);
+  ok(beatLines({ ...t, beat: { ...t.beat, on: false } }) === null && beatLines({ ...t, parts: [] }) === null, 'no beat lines when it is off, or with nothing to drop a ball');
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nPASS');

@@ -263,8 +263,9 @@ export class StudioRenderer {
     const dt = opts.dt || 0;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W * dpr, H * dpr);
-    this.drawGrid(ctx, view, opts.build);
+    this.drawGrid(ctx, view, opts.build, opts.grid);
     ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (W / 2 - cx * s), dpr * (H / 2 - cy * s));
+    if (opts.beat) this.drawBeat(ctx, view, opts.beat);
 
     this.decay(dt);
     this.drawFrame(ctx);
@@ -300,10 +301,18 @@ export class StudioRenderer {
     for (const id in this.prongAmp) { const a = this.prongAmp[id]; for (let i = 0; i < a.length; i++) a[i] *= kp; }
   }
 
-  drawGrid(ctx, view, strong) {
+  drawGrid(ctx, view, strong, snapping) {
     const { s, cx, cy, W, H, dpr } = view;
     let sp = 25;
     while (sp * s < 9) sp *= 2;
+    // snapping on: faint lines every fourth step, so the grid reads as one
+    if (snapping) {
+      const big = sp * 4, gx0 = Math.floor((cx - W / 2 / s) / big) * big, gy0 = Math.floor((cy - H / 2 / s) / big) * big;
+      ctx.beginPath();
+      for (let x = gx0; x <= cx + W / 2 / s; x += big) { const px = Math.round(dpr * (W / 2 + (x - cx) * s)) + 0.5; ctx.moveTo(px, 0); ctx.lineTo(px, H * dpr); }
+      for (let y = gy0; y <= cy + H / 2 / s; y += big) { const py = Math.round(dpr * (H / 2 + (y - cy) * s)) + 0.5; ctx.moveTo(0, py); ctx.lineTo(W * dpr, py); }
+      ctx.strokeStyle = 'rgba(124,116,96,0.13)'; ctx.lineWidth = 1; ctx.stroke();
+    }
     const x0 = Math.floor((cx - W / 2 / s) / sp) * sp, y0 = Math.floor((cy - H / 2 / s) / sp) * sp;
     const x1 = cx + W / 2 / s, y1 = cy + H / 2 / s;
     const r = Math.max(1, (strong ? 1.5 : 1.1) * dpr);
@@ -314,6 +323,41 @@ export class StudioRenderer {
       for (let y = y0; y <= y1; y += sp) ctx.rect(px, dpr * (H / 2 + (y - cy) * s) - r / 2, r, r);
     }
     ctx.fill();
+  }
+
+  // the beat grid: where a ball let go from the drop is on each beat. Bars
+  // and beats run right across; the in-between ticks only near the fall
+  drawBeat(ctx, view, B) {
+    const px = 1 / view.s, x0 = view.cx - view.W / 2 / view.s, x1 = view.cx + view.W / 2 / view.s;
+    const C = '#7c3aed', last = B.lines[B.lines.length - 1];
+    ctx.save();
+    ctx.beginPath(); ctx.moveTo(B.x, B.y); ctx.lineTo(B.x, last.y);
+    ctx.setLineDash([2 * px, 5 * px]); ctx.strokeStyle = 'rgba(124,58,237,0.45)'; ctx.lineWidth = 1.5 * px; ctx.stroke(); ctx.setLineDash([]);
+    for (const l of B.lines) {
+      const bar = l.sub === 0 && l.beat === 1, beat = l.sub === 0;
+      ctx.beginPath();
+      if (beat) { ctx.moveTo(x0, l.y); ctx.lineTo(x1, l.y); } else { ctx.moveTo(B.x - 160, l.y); ctx.lineTo(B.x + 160, l.y); }
+      ctx.strokeStyle = bar ? 'rgba(124,58,237,0.42)' : beat ? 'rgba(124,58,237,0.24)' : 'rgba(124,58,237,0.32)';
+      ctx.lineWidth = (bar ? 1.6 : 1) * px;
+      if (!beat) ctx.setLineDash([3 * px, 3 * px]);
+      ctx.stroke(); ctx.setLineDash([]);
+      if (beat) {
+        const txt = `${l.bar}.${l.beat}`;
+        ctx.font = `600 ${10.5 * px}px ui-monospace, monospace`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        const w = ctx.measureText(txt).width + 8 * px, lx = B.x + 8 * px;
+        roundRect(ctx, lx, l.y - 8 * px, w, 16 * px, 4 * px);
+        ctx.fillStyle = bar ? C : 'rgba(255,255,255,0.9)'; ctx.fill();
+        ctx.strokeStyle = C; ctx.lineWidth = 1 * px; ctx.stroke();
+        ctx.fillStyle = bar ? '#fff' : C; ctx.fillText(txt, lx + 4 * px, l.y + 0.5 * px);
+      } else {
+        // the count between beats: 1 e & a, 1 &, 1 trip let
+        const names = B.sub === 4 ? ['', 'e', '&', 'a'] : B.sub === 3 ? ['', 'trip', 'let'] : ['', '&'];
+        dot(ctx, B.x, l.y, 2.5 * px, C, null);
+        ctx.font = `600 ${10 * px}px ui-monospace, monospace`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = C; ctx.fillText(names[l.sub] || '+', B.x + 8 * px, l.y);
+      }
+    }
+    ctx.restore();
   }
 
   // ---------------------------------------------------------------- the frame the piece hangs on
@@ -724,12 +768,18 @@ export class StudioRenderer {
     const FX = r.parent ? pts => pts.map(q => r.parent.world(q[0], q[1], [0, 0])) : pts => pts;
     if (d.kind === 'pendulum') {
       const { disc: dc, discR, left, apex, right } = v;
-      poly(ctx, TP([[apex[0], apex[1] - 2], [dc[0], dc[1] - discR + 2]])); bar(ctx, 3, P.orange, 1.2);
-      for (const off of [0, 6]) { poly(ctx, TP([[left[0], left[1] + off], [apex[0], apex[1] + off], [right[0], right[1] + off]])); bar(ctx, 3.4, P.orange, 1.2); }
-      const ly = apex[1] + 24;
-      poly(ctx, TP([[left[0] + 5, ly + 1], [right[0], ly - 1]])); bar(ctx, 3.4, P.orange, 1.2);
+      const col = v.color === 'teal' ? P.teal : v.color === 'lever' ? P.lever : P.orange;
+      if (apex) {
+        poly(ctx, TP([[apex[0], apex[1] - 2], [dc[0], dc[1] - discR + 2]])); bar(ctx, 3, col, 1.2);
+        for (const off of [0, 6]) { poly(ctx, TP([[left[0], left[1] + off], [apex[0], apex[1] + off], [right[0], right[1] + off]])); bar(ctx, 3.4, col, 1.2); }
+        const ly = apex[1] + 24;
+        poly(ctx, TP([[left[0] + 5, ly + 1], [right[0], ly - 1]])); bar(ctx, 3.4, col, 1.2);
+      } else {
+        // a plain bob: twin rods down from the pivot
+        for (const o of [-3, 3]) { poly(ctx, TP([[d.pivot[0] + o, d.pivot[1]], [dc[0] + o, dc[1] - discR + 2]])); bar(ctx, 2.4, col, 1); }
+      }
       const c = T(dc);
-      dot(ctx, c[0], c[1], discR, P.orange, INK, 2.2);
+      dot(ctx, c[0], c[1], discR, col, INK, 2.2);
       dot(ctx, c[0] - discR * 0.35, c[1] - discR * 0.38, discR * 0.2, 'rgba(255,255,255,0.55)', null);
       dot(ctx, c[0], c[1], 4, INK, null);
       dot(ctx, r.px, r.py, 4.5, '#ffffff', INK, 1.6);
@@ -966,6 +1016,43 @@ export class StudioRenderer {
     ctx.restore();
   }
 
+  // a moving part's stops: the arc each arm tip can travel, the two stops
+  // drawn as faint arms with their angles, and a tick where it is now
+  drawSwing(ctx, sw, px) {
+    const SW = '#7c3aed', deg = a => `${Math.round(a * 180 / Math.PI)}°`;
+    ctx.save();
+    sw.arms.forEach((arm, i) => {
+      const a0 = arm.a0 + sw.base, from = a0 + sw.min, to = a0 + sw.max;
+      if (i === 0) {
+        // the sweep, shaded, out to the longest arm
+        ctx.beginPath(); ctx.moveTo(sw.x, sw.y); ctx.arc(sw.x, sw.y, arm.len, from, to); ctx.closePath();
+        ctx.fillStyle = 'rgba(124,58,237,0.07)'; ctx.fill();
+        for (const [a, txt] of [[from, 'min ' + deg(sw.min)], [to, 'max ' + deg(sw.max)]]) {
+          ctx.beginPath(); ctx.moveTo(sw.x, sw.y); ctx.lineTo(sw.x + Math.cos(a) * arm.len, sw.y + Math.sin(a) * arm.len);
+          ctx.strokeStyle = 'rgba(124,58,237,0.55)'; ctx.lineWidth = 1.4 * px; ctx.setLineDash([4 * px, 3 * px]); ctx.stroke(); ctx.setLineDash([]);
+          const lx = sw.x + Math.cos(a) * (arm.len + 16 * px), ly = sw.y + Math.sin(a) * (arm.len + 16 * px);
+          ctx.font = `600 ${11 * px}px ui-monospace, monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          const w = ctx.measureText(txt).width + 8 * px;
+          roundRect(ctx, lx - w / 2, ly - 8 * px, w, 16 * px, 4 * px); ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fill();
+          ctx.strokeStyle = SW; ctx.lineWidth = 1 * px; ctx.stroke();
+          ctx.fillStyle = SW; ctx.fillText(txt, lx, ly + 0.5 * px);
+        }
+      }
+      // every tip's path between the stops
+      ctx.beginPath(); ctx.arc(sw.x, sw.y, arm.len, from, to);
+      ctx.strokeStyle = SW; ctx.globalAlpha = i === 0 ? 0.9 : 0.55; ctx.lineWidth = 1.8 * px; ctx.stroke(); ctx.globalAlpha = 1;
+      for (const a of [from, to]) {
+        const c = Math.cos(a), s = Math.sin(a), r0 = arm.len - 5 * px, r1 = arm.len + 5 * px;
+        ctx.beginPath(); ctx.moveTo(sw.x + c * r0, sw.y + s * r0); ctx.lineTo(sw.x + c * r1, sw.y + s * r1);
+        ctx.strokeStyle = SW; ctx.lineWidth = 2 * px; ctx.stroke();
+      }
+      // where it is right now
+      const a = a0 + Math.min(sw.max, Math.max(sw.min, sw.theta));
+      dot(ctx, sw.x + Math.cos(a) * arm.len, sw.y + Math.sin(a) * arm.len, 3 * px, SW, '#fff', 1 * px);
+    });
+    ctx.restore();
+  }
+
   drawEditor(ctx, view, opts) {
     const px = 1 / view.s;
     const sel = opts.sel;
@@ -977,6 +1064,7 @@ export class StudioRenderer {
       for (const [x, y, r] of sel.circles) { ctx.beginPath(); ctx.arc(x, y, r + 4, 0, TAU); ctx.stroke(); }
       for (const pts of sel.polys) { poly(ctx, pts); ctx.closePath(); ctx.stroke(); }
       ctx.restore();
+      if (sel.swings) for (const sw of sel.swings) this.drawSwing(ctx, sw, px);
       // where a lever's striker lands
       if (sel.rings && sel.rings.length) {
         ctx.save(); ctx.setLineDash([5 * px, 4 * px]); ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.6 * px;

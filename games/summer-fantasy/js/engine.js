@@ -19,7 +19,7 @@ export const BALL_R = 13.5;
 export const DT = 1 / 600;        // fixed substep
 export const ROLL = 0.7;          // rolling-inertia factor for a ball on twin rails
 const CRR = 0.0045;               // rolling resistance, per unit normal force
-const DRAG = 0.000035;            // air drag (per px)
+export const DRAG = 0.000035;     // air drag (per px)
 const CAPTURE = 260;              // max normal speed (px/s) at which a falling ball settles onto a rail
 const WIRE_E = 0.32;              // restitution against a wire when it does not settle
 const BALL_E = 0.45;
@@ -1343,7 +1343,8 @@ export class World {
       if (!live) {
         const sp = Math.hypot(b.vx, b.vy);
         if (sp > 35) this.events.push({ type: 'hit', x: qx, y: qy, speed: sp, mat: mat.mat, id: mat.id || (rotor && rotor.id), note: mat.note, snd: mat.snd });
-        const damp = 1 - Math.min(0.1, 0.03 * ((mat.soft ? mat.soft.k : 10000) / 20000));
+        // barely any: a ball that plays a run of strings keeps to the beat grid
+        const damp = 1 - Math.min(0.004, 0.0012 * ((mat.soft ? mat.soft.k : 10000) / 20000));
         b.vx *= damp; b.vy *= damp;
       }
       b.soft[key] = { side, n: this.stepN, pass: true };
@@ -1392,7 +1393,7 @@ export class World {
     b.vx += jt * tx; b.vy += jt * ty;
     b.w -= BALL_R * jt * B_INV_I;
     if (rig) rig.push(rotor, qx, qy, tx, ty, -jt); else if (rotor) rotor.omega -= jt * rt * invI;
-    if (-vn > 45) this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat || 'wire', id: mat.id || (rotor && rotor.id), note: mat.note, snd: mat.snd });
+    if (-vn > 45) this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat || 'wire', id: mat.id || (rotor && rotor.id), part: mat._part, note: mat.note, snd: mat.snd });
   }
 
   // a string or a drum skin gives: the ball sinks in against a spring and is
@@ -1410,7 +1411,7 @@ export class World {
     let vn = (b.vx - vqx) * nx + (b.vy - vqy) * ny;
     // a new touch, not the same one held for several steps, sounds it
     if (fresh && -vn > 45) {
-      this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat, id: mat.id || (rotor && rotor.id), note: mat.note, snd: mat.snd });
+      this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat, id: mat.id || (rotor && rotor.id), part: mat._part, note: mat.note, snd: mat.snd });
     }
     if (mem && -vn > mem.vin) mem.vin = -vn;
     // a band bumper snaps back as the ball leaves it: harder than it went in
@@ -1591,7 +1592,7 @@ export class World {
 
   // the sound of two things meeting: each that is an instrument sounds
   knock(g, speed, s, sh, by, owner = s._part) {
-    const at = (o, id, x, y) => ({ type: 'hit', x, y, speed, mat: o.mat || 'lever', id: o.id || id, note: o.note, snd: o.snd, by });
+    const at = (o, id, x, y) => ({ type: 'hit', x, y, speed, mat: o.mat || 'lever', id: o.id || id, part: o._part, note: o.note, snd: o.snd, by });
     this.events.push(at(s, owner || by, g.ox, g.oy));
     if (sh && sh.mat && (sh.note != null || sh.id)) this.events.push(at(sh, by, g.qx, g.qy));
   }
