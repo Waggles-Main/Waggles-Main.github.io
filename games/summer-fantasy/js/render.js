@@ -191,6 +191,10 @@ export class Renderer {
     } else if (e.type === 'twang') {
       const a = this.prongAmp[e.funnel]; if (a) a[e.prong] = Math.max(a[e.prong], 1.5 + 5 * s);
     } else if (e.type === 'hit') {
+      if (e.mat === 'bell' || e.mat === 'chime') {
+        const key = e.mat === 'chime' ? 'chime' : e.id === 'LBT' ? 'bell0' : e.id === 'LBB' ? 'bell1' : null;
+        if (key) this.shake[key] = Math.max(this.shake[key] || 0, s);
+      }
       if (e.mat === 'wood') this.shake.wood = Math.max(this.shake.wood, s);
       if (e.mat === 'pad') this.shake[e.x < 800 ? 'pad0' : 'pad1'] = Math.max(this.shake[e.x < 800 ? 'pad0' : 'pad1'], s);
     } else if (e.type === 'tap') {

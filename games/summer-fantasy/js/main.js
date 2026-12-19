@@ -5,7 +5,7 @@ import { World, BALL_R, DT } from './engine.js';
 import { Renderer, PALETTES } from './render.js';
 import { StudioRenderer } from './studio.js';
 import { Sound } from './audio.js';
-import { compile, PRESETS, deserialize, rotorAt } from './scene.js';
+import { compile, PRESETS, deserialize, rotorAt, isReal } from './scene.js';
 import { Editor } from './editor.js';
 
 const q = new URLSearchParams(location.search);
@@ -61,7 +61,7 @@ function load(scene, { balls, warm } = {}) {
   $('name').textContent = scene.name || 'My machine';
   $('sub').textContent = scene.origin === 'summer' ? 'After George Rhoads' : 'Built by you';
   document.title = `${scene.name || 'My machine'} — Daddy Waggles`;
-  syncCount(); syncWarn();
+  syncCount(); syncWarn(); syncMenu();
   target = fitView();
 }
 
@@ -274,7 +274,7 @@ canvas.addEventListener('pointerdown', e => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 1) {
     const [wx, wy] = toWorld(e.clientX, e.clientY);
-    if (app.mode === 'build' && editor.down(wx, wy, e.clientX, e.clientY, e.pointerType === 'touch')) { gesture = { kind: 'edit' }; return; }
+    if (app.mode === 'build' && editor.down(wx, wy, e.clientX, e.clientY, e.pointerType === 'touch', e.shiftKey)) { gesture = { kind: 'edit' }; return; }
     gesture = { kind: 'press', x0: e.clientX, y0: e.clientY, t0: performance.now(), ball: app.mode === 'play' ? ballAt(wx, wy) : null, cx: view.cx, cy: view.cy };
   } else if (pointers.size === 2) {
     release(); editor.cancel();
@@ -341,6 +341,11 @@ function tap(g) {
   }
   const inst = app.renderer.instrumentAt(wx, wy);
   if (inst) { app.renderer.event({ type: 'tap', ...inst }); sound.tap(inst); return; }
+  // spin a spinner
+  for (const r of app.world.rotors) {
+    if (r.def.kind !== 'body' || r.def.min != null) continue;
+    if (Math.hypot(wx - r.px, wy - r.py) < (r.def.reach || 60) - 30) { r.omega += (wx < r.px ? 1 : -1) * 4; return; }
+  }
   // give a pendulum a shove
   for (const r of app.world.rotors) {
     if (r.def.kind !== 'pendulum') continue;
@@ -438,6 +443,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'r' || e.key === 'R') reset();
   else if (e.key === '0') { app.follow = null; target = fitView(); }
   else if (e.key === 'b' || e.key === 'B') setMode(app.mode === 'play' ? 'build' : 'play');
+  else if ((e.key === 'p' || e.key === 'P') && app.mode === 'build') $('phys').click();
   else if (e.key === '+' || e.key === '=') zoomAt(view.W / 2, view.H / 2, 1.25);
   else if (e.key === '-') zoomAt(view.W / 2, view.H / 2, 0.8);
   else if (e.key === 'Escape' && app.mode === 'play') app.closeSheets();
@@ -466,6 +472,13 @@ function syncMenu() {
   const hasFrame = app.scene.parts.some(p => p.type === 'frame');
   $('m-frame-row').hidden = !hasFrame;
   for (const b of document.querySelectorAll('#m-frame button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'hide') === !!app.scene.hideFrame));
+  const real = isReal(app.scene);
+  for (const b of document.querySelectorAll('#m-phys button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'real') === real));
+  $('m-phys-note').textContent = real
+    ? 'Everything is simulated: tracks bounce, a fast ball leaves a crest, sharp joins throw it, baskets have sides, a stopped ball stays stopped.'
+    : 'Tracks catch hard and guide every ball, the whisks pull to the middle, a stuck ball gets a nudge. How Summer Fantasy runs, so it never jams.';
+  $('phys').setAttribute('aria-pressed', String(real));
+  $('phys-t').textContent = real ? 'Real' : 'Tuned';
   const mine = store.get('sf.mine');
   $('m-mine').disabled = !mine;
   $('m-name').value = app.scene.name || '';
@@ -483,6 +496,13 @@ for (const b of document.querySelectorAll('#m-frame button')) b.onclick = () => 
   app.scene.hideFrame = b.dataset.v === 'hide' || undefined;
   app.markDirty(); editor.commit(); syncMenu();
 };
+function setPhysics(v) {
+  app.scene.physics = v;
+  app.markDirty(); editor.commit(); syncMenu();
+  toast(v === 'real' ? 'Real physics: nothing guides the balls' : 'Tuned physics: tracks catch and guide the balls');
+}
+for (const b of document.querySelectorAll('#m-phys button')) b.onclick = () => setPhysics(b.dataset.v);
+$('phys').onclick = () => setPhysics(isReal(app.scene) ? 'tuned' : 'real');
 $('m-name').onchange = e => {
   app.scene.name = e.target.value.trim().slice(0, 48) || 'My machine';
   $('name').textContent = app.scene.name; document.title = `${app.scene.name} — Daddy Waggles`;
@@ -574,6 +594,7 @@ function frame(now) {
     handles: build ? editor.handles() : null,
     snap: build ? editor.snap : null,
     draft: build ? editor.draft : null,
+    box: build ? editor.box : null,
     overlay: refImg && refImg.complete ? c => { c.globalAlpha = refAlpha; c.drawImage(refImg, 0, 0, 1737, 1158); c.globalAlpha = 1; } : null,
   });
 

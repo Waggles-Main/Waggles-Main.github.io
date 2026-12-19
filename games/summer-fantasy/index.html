@@ -48,6 +48,8 @@
   .dock .primary{background:var(--accent);color:#fff;padding:0 1rem}
   .dock .primary:hover{background:#f04a15!important}
   #grid[aria-pressed=true],#draw[aria-pressed=true]{color:var(--accent);background:#fff1ec}
+  #phys[aria-pressed=true]{color:#047857;background:#ecfdf5}
+  #phys[aria-pressed=false]{color:#6b7280}
   body[data-tool=draw] canvas{cursor:crosshair}
   #top #sound.off{color:var(--dim)}
   #count{min-width:1.8rem;text-align:center;font:600 13px var(--mono)}
@@ -232,6 +234,7 @@
   <button id="add" class="primary" title="Add a part (a)"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Parts</button>
   <span class="sep"></span>
   <button id="grid" aria-pressed="false" aria-label="Snap to grid" title="Snap to grid (g)"><svg class="i" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 12h16M12 4v16"/></svg></button>
+  <button id="phys" title="Physics: Real simulates everything; Tuned catches and guides balls so nothing jams (p)"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2" fill="currentColor"/><ellipse cx="12" cy="12" rx="9" ry="3.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(120 12 12)"/></svg><span id="phys-t">Real</span></button>
   <button id="fit" aria-label="Fit to screen" title="Fit (0)"><svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
 </nav>
 
@@ -315,12 +318,18 @@
       <h3>Frame</h3>
       <div class="seg small" id="m-frame"><button data-v="show">Show</button><button data-v="hide">Hide</button></div>
     </div>
+    <div class="msec">
+      <h3>Physics</h3>
+      <div class="seg small" id="m-phys"><button data-v="real">Real</button><button data-v="tuned">Tuned</button></div>
+      <p class="note" id="m-phys-note"></p>
+    </div>
     <div class="msec keys">
       <h3>Keys</h3>
       <kbd>Space</kbd> pause &middot; <kbd>B</kbd> build &middot; <kbd>A</kbd> add a part &middot; <kbd>Del</kbd> delete &middot;
       <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo &middot; <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate &middot; <kbd>F</kbd> flip &middot;
       <kbd>G</kbd> grid &middot; arrows nudge &middot; <kbd>0</kbd> fit &middot; <kbd>R</kbd> reset &middot; <kbd>M</kbd> sound &middot;
-      <kbd>T</kbd> draw a track &middot; hold <kbd>Shift</kbd> to lock angles
+      <kbd>T</kbd> draw a track &middot; hold <kbd>Shift</kbd> to lock angles &middot;
+      <kbd>Shift</kbd>+click to pick several, <kbd>Shift</kbd>+drag to box them &middot; <kbd>Ctrl</kbd>+<kbd>A</kbd> pick all &middot; <kbd>P</kbd> real or tuned physics
     </div>
     <p class="fine">After George Rhoads&rsquo; <i>Summer Fantasy</i> (Creative Machines). A fan tribute, not affiliated.</p>
   </div>

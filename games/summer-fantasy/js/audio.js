@@ -6,12 +6,19 @@
 const PENTA = [0, 2, 4, 7, 9];
 const midi = n => 440 * Math.pow(2, (n - 69) / 12);
 
+// How many notes may ring at once. Past that, the oldest note in the pool
+// fades out fast to make room: a new note is never dropped, so a tune played
+// on the bells keeps every note. Clicks and clacks have their own pool, so
+// a busy machine can't steal a bell.
+const POOL = { music: 48, fx: 24 };
+const QUIET = 0.0006;            // a partial stops once it has decayed to this
+
 export class Sound {
   constructor() {
     this.ctx = null;
     this.enabled = true;       // wanted on; actually starts at the first tap
     this.paused = false;
-    this.voices = 0;
+    this.pools = { music: [], fx: [] };
     this.last = {};
     this.onchange = null;
     this.view = null;
@@ -126,19 +133,36 @@ export class Sound {
     return gn;
   }
 
+  // the shortest gap between two of the same sound: a ball chattering on a
+  // wire is one click, not forty
   allow(kind, gap) {
     const t = this.ctx.currentTime;
-    if (this.voices > 46) return false;
     if (this.last[kind] && t - this.last[kind] < gap) return false;
     this.last[kind] = t;
     return true;
   }
 
+  // a new note in a pool, making room by fading out the oldest
+  begin(pool, x, y, gain, wet) {
+    const t = this.ctx.currentTime, list = this.pools[pool];
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].end < t) list.splice(i, 1);
+    while (list.length >= POOL[pool]) this.steal(list.shift(), t);
+    const note = { gn: this.out(x, y, gain, wet), srcs: [], end: t + 0.05 };
+    list.push(note);
+    return note;
+  }
+  steal(n, t) {
+    const g = n.gn.gain;
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.setTargetAtTime(0, t, 0.012);
+    for (const s of n.srcs) { try { s.stop(t + 0.08); } catch { /* already stopped */ } }
+  }
+  get playing() { const t = this.ctx ? this.ctx.currentTime : 0; return this.pools.music.filter(n => n.end >= t).length + this.pools.fx.filter(n => n.end >= t).length; }
+
   // a struck metal body: decaying sine partials
   modal(x, y, f0, partials, amp, opts = {}) {
     const ctx = this.ctx, t = ctx.currentTime + 0.002;
-    const dest = this.out(x, y, amp, opts.wet ?? 1);
-    let end = 0;
+    const note = this.begin(opts.pool || 'music', x, y, amp, opts.wet ?? 1);
+    const dest = note.gn;
     for (const [ratio, a, tau] of partials) {
       const o = ctx.createOscillator(), g = ctx.createGain();
       o.type = 'sine'; o.frequency.value = f0 * ratio * (1 + (Math.random() - 0.5) * 0.002);
@@ -146,24 +170,29 @@ export class Sound {
       g.gain.linearRampToValueAtTime(a, t + (opts.attack ?? 0.0015));
       g.gain.setTargetAtTime(0, t + 0.003, tau);
       o.connect(g); g.connect(dest);
-      const stop = t + tau * 6;
+      // stop once it has died away, not at a fixed six time constants
+      const life = tau * Math.min(6, Math.max(1, Math.log((a * amp) / QUIET)));
+      const stop = t + 0.003 + life;
       o.start(t); o.stop(stop);
-      end = Math.max(end, stop);
-      this.voices++; o.onended = () => { this.voices--; };
+      note.srcs.push(o); note.end = Math.max(note.end, stop);
     }
-    if (opts.tick) this.noiseBurst(x, y, opts.tick.f, opts.tick.q, opts.tick.dur, amp * opts.tick.a, 0.4);
-    return end;
+    if (opts.tick) this.noiseBurst(x, y, opts.tick.f, opts.tick.q, opts.tick.dur, amp * opts.tick.a, 0.4, 'bandpass', note);
+    return note;
   }
 
-  noiseBurst(x, y, f, q, dur, amp, wet = 0.3, type = 'bandpass') {
+  noiseBurst(x, y, f, q, dur, amp, wet = 0.3, type = 'bandpass', into = null) {
     const ctx = this.ctx, t = ctx.currentTime + 0.001;
+    const note = into || this.begin('fx', x, y, 1, wet);
     const src = ctx.createBufferSource(); src.buffer = this.noise;
     const bp = ctx.createBiquadFilter(); bp.type = type; bp.frequency.value = f; bp.Q.value = q;
     const g = ctx.createGain();
     g.gain.setValueAtTime(amp, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(bp); bp.connect(g); g.connect(this.out(x, y, 1, wet));
+    src.connect(bp); bp.connect(g);
+    // inside a note, the burst goes through the note's gain: undo its level
+    if (into) { const k = ctx.createGain(); k.gain.value = 1 / Math.max(1e-4, into.gn.gain.value); g.connect(k); k.connect(into.gn); }
+    else g.connect(note.gn);
     src.start(t, Math.random() * 1.5); src.stop(t + dur + 0.02);
-    this.voices++; src.onended = () => { this.voices--; };
+    note.srcs.push(src); note.end = Math.max(note.end, t + dur + 0.02);
   }
 
   // ------------------------------------------------------------ instruments
@@ -210,9 +239,10 @@ export class Sound {
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = 'sine'; o.frequency.setValueAtTime(210, t); o.frequency.exponentialRampToValueAtTime(95, t + 0.09);
     g.gain.setValueAtTime(a, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-    o.connect(g); g.connect(this.out(x, y, 1, 0.25));
+    const note = this.begin('music', x, y, 1, 0.25);
+    o.connect(g); g.connect(note.gn);
     o.start(t); o.stop(t + 0.2);
-    this.voices++; o.onended = () => { this.voices--; };
+    note.srcs.push(o); note.end = t + 0.2;
     this.noiseBurst(x, y, 600, 0.8, 0.05, a * 0.4, 0.2, 'lowpass');
   }
 
@@ -225,9 +255,10 @@ export class Sound {
     o.type = 'triangle'; o.frequency.value = f;
     lfo.frequency.value = 22; lg.gain.value = f * 0.012; lfo.connect(lg); lg.connect(o.frequency);
     g.gain.setValueAtTime(a, t); g.gain.setTargetAtTime(0, t + 0.004, 0.12);
-    o.connect(g); g.connect(this.out(x, y, 1, 0.5));
+    const note = this.begin('fx', x, y, 1, 0.5);
+    o.connect(g); g.connect(note.gn);
     o.start(t); o.stop(t + 0.8); lfo.start(t); lfo.stop(t + 0.8);
-    this.voices++; o.onended = () => { this.voices--; };
+    note.srcs.push(o, lfo); note.end = t + 0.8;
   }
 
   // a ball knocking on wire, a pin, a post
@@ -236,19 +267,19 @@ export class Sound {
     const a = 0.07 * Math.min(1, v);
     if (a < 0.006) return;
     this.noiseBurst(x, y, f * (1 + (Math.random() - 0.5) * 0.2), 4, 0.025, a, 0.25);
-    this.modal(x, y, f * 0.55, [[1, 1, 0.03], [2.7, 0.5, 0.015]], a * 0.5, { wet: 0.3 });
+    this.modal(x, y, f * 0.55, [[1, 1, 0.03], [2.7, 0.5, 0.015]], a * 0.5, { wet: 0.3, pool: 'fx' });
   }
   clack(x, y, v) {
     if (!this.allow('clack', 0.015)) return;
     const a = 0.09 * Math.min(1, v);
     if (a < 0.008) return;
     this.noiseBurst(x, y, 3300, 2.5, 0.018, a, 0.2);
-    this.modal(x, y, 2100 + Math.random() * 300, [[1, 1, 0.012]], a * 0.6, { wet: 0.2 });
+    this.modal(x, y, 2100 + Math.random() * 300, [[1, 1, 0.012]], a * 0.6, { wet: 0.2, pool: 'fx' });
   }
   clunk(x, y, v) {
     if (!this.allow('clunk', 0.03)) return;
     const a = 0.12 * Math.min(1, 0.3 + v);
-    this.modal(x, y, 520, [[1, 1, 0.05], [2.3, 0.4, 0.03]], a, { wet: 0.3 });
+    this.modal(x, y, 520, [[1, 1, 0.05], [2.3, 0.4, 0.03]], a, { wet: 0.3, pool: 'fx' });
     this.noiseBurst(x, y, 1200, 1.5, 0.03, a * 0.5, 0.2);
   }
 
@@ -262,6 +293,7 @@ export class Sound {
         const r = e.rotor, snd = r.def.sound;
         const k = Math.min(1, e.speed / 3);
         if (snd && snd.kind === 'clunk') this.clunk(r.px, r.py, k * 0.5);
+        else if (snd && snd.kind === 'wood' && (!snd.side || snd.side === e.side)) this.wood(snd.at ? snd.at[0] : r.px, snd.at ? snd.at[1] : r.py, k);
         else if (snd && (!snd.side || snd.side === e.side) && snd.kind === 'bell' && r.def.bell) this.bell(snd.note, r.def.bell.c[0], r.def.bell.c[1], k, r.id);
         else if (snd && (!snd.side || snd.side === e.side) && snd.kind === 'chime' && r.def.chime) {
           const c = r.def.chime; this.chime(snd.note, (c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2, k, r.id);
@@ -270,7 +302,9 @@ export class Sound {
         break;
       }
       case 'hit':
-        if (e.mat === 'wood') this.wood(e.x, e.y, v / 900);
+        if (e.mat === 'bell') this.bell(e.note, e.x, e.y, Math.min(1, v / 700), e.id);
+        else if (e.mat === 'chime') this.chime(e.note, e.x, e.y, Math.min(1, v / 700), e.id);
+        else if (e.mat === 'wood') this.wood(e.x, e.y, v / 900);
         else if (e.mat === 'pad') this.thock(e.x, e.y, v / 900);
         else if (e.mat === 'whisk') this.twang(e.x, e.y, v / 900, (e.x | 0) % 7);
         else if (e.mat === 'plate') this.clunk(e.x, e.y, v / 1200);
@@ -291,6 +325,7 @@ export class Sound {
       case 'pickup': this.tick(e.x, e.y, 0.6, 1500, 'pickup'); break;
       case 'gate': this.clunk(e.x, e.y, 0.4); break;
       case 'exit': this.tick(e.x, e.y, 0.3, 2400, 'exit'); break;
+      case 'click': this.tick(e.x, e.y, Math.min(0.5, 0.15 + v / 8), 3400, 'click:' + e.id); break;
     }
   }
 

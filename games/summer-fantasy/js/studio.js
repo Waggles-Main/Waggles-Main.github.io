@@ -164,6 +164,8 @@ export class StudioRenderer {
         const [x, y] = r.def.bell.c;
         this.shake[r.id] = Math.max(this.shake[r.id] || 0, k);
         this.ripple(x, y, r.def.bell.r, P.bellRim); this.floater(x, y - r.def.bell.r - 10, noteName(snd.note));
+      } else if (snd.kind === 'wood' && snd.at) {
+        this.ripple(snd.at[0], snd.at[1], 16, P.wood, 0.45);
       } else if (snd.kind === 'chime' && r.def.chime) {
         const c = r.def.chime;
         this.shake[r.id] = Math.max(this.shake[r.id] || 0, k);
@@ -177,6 +179,11 @@ export class StudioRenderer {
     } else if (e.type === 'twang') {
       const a = this.prongAmp[e.funnel]; if (a && a.length) a[e.prong] = Math.max(a[e.prong], 1.5 + 5 * s);
     } else if (e.type === 'hit') {
+      if (e.mat === 'bell' || e.mat === 'chime') {
+        const k = Math.min(1, s * 1.5);
+        this.shake[e.id] = Math.max(this.shake[e.id] || 0, k);
+        this.ripple(e.x, e.y, 26, e.mat === 'bell' ? P.bellRim : P.brass, 0.6); this.floater(e.x, e.y - 24, noteName(e.note));
+      }
       if (e.mat === 'wood') { this.shake.wood = Math.max(this.shake.wood || 0, s); this.ripple(e.x, e.y, 18, P.wood, 0.5); }
       if (e.mat === 'pad') { const p = this.padAt(e.x, e.y); if (p) this.shake['pad:' + p.id] = Math.max(this.shake['pad:' + p.id] || 0, s); this.ripple(e.x, e.y, 20, P.pad, 0.5); }
     } else if (e.type === 'spawn') {
@@ -470,6 +477,20 @@ export class StudioRenderer {
       dot(ctx, r.px, r.py, 4, '#ffffff', INK, 1.4);
       return;
     }
+    if (d.kind === 'body') {
+      const col = v.color === 'teal' ? P.teal : v.color === 'orange' ? P.orange : P.lever;
+      // the parts that stay put: a fulcrum, a post, a housing, a wood block
+      for (const pts of v.fixed || []) {
+        poly(ctx, pts); ctx.closePath();
+        ctx.fillStyle = v.wood ? P.wood : v.color === 'teal' ? 'rgba(14,138,156,0.09)' : '#e6e8ec'; ctx.fill();
+        ctx.strokeStyle = v.color === 'teal' && !v.wood ? 'rgba(14,138,156,0.45)' : INK; ctx.lineWidth = 1.5; ctx.lineJoin = 'round'; ctx.stroke();
+      }
+      for (const [a, b, w] of v.bars) { poly(ctx, TP([a, b])); bar(ctx, w, col, 1.2); }
+      if (v.lip) { poly(ctx, TP(v.lip)); bar(ctx, 3, col, 1); }
+      for (const [x, y, rr] of v.discs) { const c = T([x, y]); dot(ctx, c[0], c[1], rr, col, INK, 1.6); }
+      dot(ctx, r.px, r.py, 4, '#ffffff', INK, 1.4);
+      return;
+    }
     if (d.kind === 'gate') {
       const c = P.teal;
       if (v.bar) { poly(ctx, TP(v.bar)); bar(ctx, 3, c, 1.2); }
@@ -624,6 +645,14 @@ export class StudioRenderer {
         ctx.beginPath(); ctx.arc(q[0], q[1], 6 * px, 0, TAU);
         ctx.fillStyle = j ? '#10b981' : '#fff'; ctx.fill(); ctx.strokeStyle = j ? '#10b981' : ACCENT; ctx.lineWidth = 2.4 * px; ctx.stroke();
       }
+      ctx.restore();
+    }
+    // the box Shift-drag is picking parts with
+    if (opts.box) {
+      const b = opts.box;
+      ctx.save(); ctx.setLineDash([6 * px, 4 * px]);
+      ctx.fillStyle = 'rgba(255,87,34,0.06)'; ctx.fillRect(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1), Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0));
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5 * px; ctx.strokeRect(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1), Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0));
       ctx.restore();
     }
     if (opts.snap) {

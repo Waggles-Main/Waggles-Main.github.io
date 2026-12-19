@@ -26,6 +26,15 @@ const BALL_E = 0.45;
 const MU = 0.3;
 const B_INV_I = 1 / (0.4 * BALL_R * BALL_R); // inverse inertia per unit mass
 
+// Real physics (layout.real). Summer Fantasy itself runs tuned: tracks catch
+// hard, hold a ball over a crest, carry it round any join, the whisks pull it
+// to the middle and the coils are timed, so the sculpture never jams. A
+// machine you build runs real unless you say otherwise:
+const PRONGS = { e: 0.15, mu: 0.3, mat: 'whisk' };
+const REAL_CATCH = 140;   // settle only once the bounce left would be under a pixel high: (e·v)²/2g < 1
+const REAL_TURN = 0.82;   // a join sharper than about 35 degrees throws the ball instead of turning it
+const WIRE_UNDER = 8 + 1.5 + BALL_R; // ball centre to rail path when touching the wires from below
+
 // ---------------------------------------------------------------- curves
 
 // Centripetal Catmull-Rom through the points: no overshoot or cusps where the
@@ -206,6 +215,8 @@ export class Rotor {
     });
     this.limitHit = null; // {side, speed}
     this.load = 0;
+    this.clicks = def.clicks || 0;   // a ratchet: this many clicks a turn
+    this.lastClick = this.clicks ? Math.floor(this.theta * this.clicks / (2 * Math.PI)) : 0;
     this.transform();
   }
   transform() {
@@ -233,20 +244,28 @@ export class Rotor {
     if (this.def.spring) tau -= this.def.spring * (this.theta - (this.def.springRest || 0));
     this.omega += (tau / this.I) * dt;
     this.theta += this.omega * dt;
+    // a body resting on a stop touches it again every step: only the first
+    // touch after it was away is a knock
+    const was = this.lim;
+    this.lim = null;
     if (this.theta < this.min) {
-      this.theta = this.min;
+      this.theta = this.min; this.lim = 'min';
       if (this.omega < 0) {
-        if (-this.omega > 0.25) events.push({ type: 'limit', rotor: this, side: 'min', speed: -this.omega });
+        if (-this.omega > 0.25 && was !== 'min') events.push({ type: 'limit', rotor: this, side: 'min', speed: -this.omega });
         this.omega = -this.omega * this.eMin;
         if (Math.abs(this.omega) < 0.05) this.omega = 0;
       }
     } else if (this.theta > this.max) {
-      this.theta = this.max;
+      this.theta = this.max; this.lim = 'max';
       if (this.omega > 0) {
-        if (this.omega > 0.25) events.push({ type: 'limit', rotor: this, side: 'max', speed: this.omega });
+        if (this.omega > 0.25 && was !== 'max') events.push({ type: 'limit', rotor: this, side: 'max', speed: this.omega });
         this.omega = -this.omega * this.eMax;
         if (Math.abs(this.omega) < 0.05) this.omega = 0;
       }
+    }
+    if (this.clicks) {
+      const k = Math.floor(this.theta * this.clicks / (2 * Math.PI));
+      if (k !== this.lastClick) { this.lastClick = k; events.push({ type: 'click', id: this.id, x: this.px, y: this.py, speed: Math.abs(this.omega) }); }
     }
     this.transform();
   }
@@ -321,6 +340,7 @@ const GRID = 32;
 export class World {
   constructor(layout, opts = {}) {
     this.layout = layout;
+    this.real = !!layout.real;
     this.rails = layout.rails.map((d, i) => new Rail(d, i));
     this.railById = Object.fromEntries(this.rails.map(r => [r.id, r]));
     this.rotors = layout.rotors.map(d => new Rotor(d));
@@ -328,6 +348,8 @@ export class World {
     this.helices = layout.helices.map(d => new Helix(d));
     this.helixById = Object.fromEntries(this.helices.map(h => [h.id, h]));
     this.funnels = layout.funnels;
+    // a real basket has sides: its prongs keep a ball in, though one can come in between them
+    if (this.real) for (const f of this.funnels) f.sides = [[f.left[0], f.left[1], f.base[0], f.base[1]], [f.right[0], f.right[1], f.base[0], f.base[1]]];
     this.solids = layout.solids;
     this.lift = layout.lift ? new Lift(layout.lift) : null;
     // ball drops: where balls come back in when there is no lift queue
@@ -401,6 +423,7 @@ export class World {
 
   enterHelix(b, h, speed) {
     b.state = 'helix'; b.helix = h; b.u = 0; b.v = speed; b.rail = null; b.funnel = null;
+    b.hv = this.real ? Math.max(20, speed) : undefined;
     b.hx0 = b.x; b.hy0 = b.y; // ease in from wherever the ball was
     this.route('helix:' + h.id, b);
   }
@@ -413,6 +436,9 @@ export class World {
     while (this._acc >= DT && n < 200) { this.step(DT); this._acc -= DT; n++; }
     return n;
   }
+
+  // how hard a rail may pull a ball toward it before the ball leaves it
+  holdLim(r) { return r.inner ? -40 : this.real ? -0.02 * G : -0.18 * G; }
 
   step(dt) {
     this.time += dt;
@@ -432,6 +458,7 @@ export class World {
     this.gatePush(dt);
     this.helixSpacing();
     this.ballContacts();
+    if (this.real) for (const b of this.balls) if (b.state === 'rail') this.railBallContacts(b);
     for (const b of this.balls) if (b.state === 'free') this.freeContacts(b);
     this.watchdog(dt);
   }
@@ -479,7 +506,7 @@ export class World {
     const kn = r.kn[i] + (r.kn[i + 1] - r.kn[i]) * t;
     const v = b.v;
     const fn = v * v * kn - G * ny; // normal force per unit mass, must stay >= 0
-    if (!r.lock && fn < (r.inner ? -40 : -0.18 * G)) {
+    if (!r.lock && fn < this.holdLim(r)) {
       r.pos(b.s, this._tmp);
       // leaving a loop or hook: not caught by it again in the same instant
       this.detach(b, this._tmp[0], this._tmp[1], v * tx, v * ty, r.inner, 0.04);
@@ -547,8 +574,10 @@ export class World {
       const sgn = end.auto ? ((b.v >= 0 ? 1 : -1) * dot >= 0 ? 1 : -1) : (end.s === 'end' ? -1 : 1);
       // two tracks folded back on each other: going on would put the ball
       // straight off the other track's end, so it flies off here instead
-      if (!(end.auto && ((s2 < 1 && sgn < 0) || (s2 > to.L - 1 && sgn > 0)))) {
-        const v2 = Math.abs(b.v) * sgn * Math.max(0.6, Math.abs(dot));
+      // real: a sharp join throws the ball off the end, to land where it lands
+      const sharp = this.real && Math.abs(dot) < REAL_TURN;
+      if (!sharp && !(end.auto && ((s2 < 1 && sgn < 0) || (s2 > to.L - 1 && sgn > 0)))) {
+        const v2 = Math.abs(b.v) * sgn * (this.real ? Math.abs(dot) : Math.max(0.6, Math.abs(dot)));
         this.attach(b, to, s2, v2);
         this.route('link:' + to.id, b);
         return;
@@ -578,11 +607,21 @@ export class World {
 
   stepHelix(b, dt) {
     const h = b.helix;
-    // a steady descent: the coil's friction sets the pace, whatever the entry speed
-    const target = 1 / h.dur;
-    b.u += (b.u < 0.04 ? target * 1.6 : target) * dt;
-    b.v = target * h.len; // path speed, read by the sound engine
+    if (this.real) {
+      // gravity down the coil against its friction: a ball comes in at the
+      // speed it has and settles toward the coil's own pace (its Time to fall)
+      const vt = h.len / h.dur;
+      b.hv = (b.hv ?? vt) + (vt - (b.hv ?? vt)) * Math.min(1, 2.5 * dt);
+      b.u += (b.hv / h.len) * dt;
+      b.v = b.hv;
+    } else {
+      // a steady descent: the coil's friction sets the pace, whatever the entry speed
+      const target = 1 / h.dur;
+      b.u += (b.u < 0.04 ? target * 1.6 : target) * dt;
+      b.v = target * h.len; // path speed, read by the sound engine
+    }
     if (b.u >= 1) {
+      if (this.real) { this.helixOut(b, h); return; }
       const ex = h.exit || {};
       const rail = this.railById[ex.rail];
       h.point(1, this._tmp);
@@ -611,6 +650,22 @@ export class World {
     b.x = b.hx0 + (this._tmp[0] - b.hx0) * e; b.y = b.hy0 + (this._tmp[1] - b.hy0) * e; b.z = this._tmp[2] * e;
   }
 
+  // real: the ball leaves the coil with the velocity it has there, in the
+  // plane of the machine; any part of it going into or out of the page is lost
+  helixOut(b, h) {
+    const a = [0, 0, 0], c = [0, 0, 0];
+    h.point(1, a); h.point(0.995, c);
+    const ds = Math.hypot(a[0] - c[0], a[1] - c[1], (a[2] - c[2]) * h.R) || 1;
+    const vx = (a[0] - c[0]) / ds * b.hv, vy = (a[1] - c[1]) / ds * b.hv;
+    const ex = h.exit || {}, rail = this.railById[ex.rail];
+    this.events.push({ type: 'exit', helix: h.id, x: a[0], y: a[1] });
+    b.z = 0; b.hv = undefined;
+    if (!rail) { b.state = 'free'; b.helix = null; b.x = a[0]; b.y = a[1]; b.vx = vx; b.vy = vy; b.w = 0; return; }
+    const s = ex.s === 'end' ? rail.L : (ex.s || 0);
+    const [i] = rail.idx(s);
+    this.attach(b, rail, s, vx * rail.tx[i] + vy * rail.ty[i]);
+  }
+
   stepFree(b, dt) {
     b.vy += G * dt;
     const sp = Math.hypot(b.vx, b.vy);
@@ -632,17 +687,25 @@ export class World {
   // ---- the whisk baskets: a cone of springy prongs that soaks up a bounce
   funnelForce(b, dt) {
     const f = b.funnel;
-    const damp = Math.exp(-dt * f.damp);
-    b.vx *= damp; b.vy = b.vy * damp;
-    // pull toward the axis, stronger near the throat
     const ax = f.base[0] - b.x;
-    b.vx += ax * f.pull * dt;
+    if (this.real) {
+      // no pull and no drag: the sides do the work. A ball that bounces back
+      // out over the rim is out
+      if (!this.inFunnel(f, b.x, b.y)) { b.funnel = null; return; }
+    } else {
+      const damp = Math.exp(-dt * f.damp);
+      b.vx *= damp; b.vy = b.vy * damp;
+      // pull toward the axis, stronger near the throat
+      b.vx += ax * f.pull * dt;
+    }
     b.funnelT += dt;
     if (!f.silent && b.funnelT > 0.05 && this.rand() < dt * 18) {
       this.events.push({ type: 'twang', funnel: f.id, x: b.x, y: b.y, speed: Math.hypot(b.vx, b.vy), prong: (this.rand() * f.prongs) | 0 });
     }
     const dy = f.base[1] - b.y;
-    if (Math.hypot(ax, dy) < f.throat || (b.y > f.base[1] - 6)) {
+    // real: the throat, or a ball that has come to rest low in the cone
+    const settled = this.real && b.funnelT > 0.3 && Math.hypot(b.vx, b.vy) < 30;
+    if (Math.hypot(ax, dy) < f.throat || (!this.real && b.y > f.base[1] - 6) || settled) {
       this.events.push({ type: 'catch', funnel: f.id, x: b.x, y: b.y, speed: Math.hypot(b.vx, b.vy), quiet: !!f.silent });
       this.route('catch:' + f.id, b);
       const h = this.helixById[f.helix];
@@ -685,6 +748,7 @@ export class World {
       else if (s.type === 'circle') this.circleContact(b, s.c[0], s.c[1], s.r, s);
     }
     for (const f of this.funnels) for (const w of f.walls) this.segContact(b, w[0], w[1], w[2], w[3], 2, f.wallMat, null, 0, 0, 0, 0);
+    if (b.funnel && b.funnel.sides) for (const w of b.funnel.sides) this.segContact(b, w[0], w[1], w[2], w[3], 2, b.funnel.wallMat || PRONGS, null, 0, 0);
     // rotors
     for (const r of this.rotors) {
       const dxp = b.x - r.px, dyp = b.y - r.py;
@@ -739,8 +803,21 @@ export class World {
       const along = dx * r.tx[i] + dy * r.ty[i];
       const qx = r.x[i] + r.tx[i] * along, qy = r.y[i] + r.ty[i] * along;
       const delta = (b.x - qx) * nx + (b.y - qy) * ny;
-      if (delta > 0.5 || delta < -BALL_R) continue;
       const vn = b.vx * nx + b.vy * ny;
+      // real: the wires have an underside. A ball coming up at them from below
+      // knocks against them (not on the lift, which carries balls up past tracks)
+      if (this.real && vn > 0 && delta > -WIRE_UNDER - 1 && delta < -WIRE_UNDER + 7 && !this.onLift(b)) {
+        const along2 = i * r.h + along;
+        if (along2 > 1 && along2 < r.L - 1) {
+          const push = -WIRE_UNDER - 1 - delta;
+          b.x += push * nx; b.y += push * ny;
+          const e = r.def.e ?? WIRE_E;
+          b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny;
+          if (vn > 40) this.events.push({ type: 'land', x: b.x, y: b.y, speed: vn, mat: r.material, rail: r.id });
+          continue;
+        }
+      }
+      if (delta > 0.5 || delta < -BALL_R) continue;
       if (vn >= 0) continue; // one-way: a ball leaving (or rising through) a rail is never caught by it
       const s = i * r.h + along;
       if (s <= 0.5 || s >= r.L - 0.5) continue;
@@ -750,8 +827,9 @@ export class World {
       // a rail that could not hold the ball at this speed (the underside of a loop,
       // a hook met from outside) is just a wire it bounces off
       const fn = vt * vt * r.kn[i] - G * ny;
-      const holds = r.lock || fn >= (r.inner ? -40 : -0.18 * G);
-      if (holds && -vn < (r.def.capture ?? CAPTURE)) {
+      const holds = r.lock || fn >= this.holdLim(r);
+      const cap = this.real ? Math.min(r.def.capture ?? CAPTURE, REAL_CATCH / (r.def.e ?? WIRE_E)) : (r.def.capture ?? CAPTURE);
+      if (holds && -vn < cap) {
         if (-vn > 40) this.events.push({ type: 'land', x: b.x, y: b.y, speed: -vn, mat: r.material, rail: r.id });
         this.attach(b, r, s, vt);
         b.lastHarp = -1;
@@ -764,6 +842,35 @@ export class World {
       b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny;
       this.events.push({ type: 'land', x: b.x, y: b.y, speed: -vn, mat: r.material, rail: r.id });
     }
+  }
+
+  // real: a ball rolling along a track runs into whatever is in its way: a
+  // block, a pad, a lever. It comes off the wire to take the knock, and lands
+  // back on it (or doesn't) like any other ball.
+  railBallContacts(b) {
+    let hitSomething = false;
+    const near = (ax, ay, bx, by, sr) => {
+      const ex = bx - ax, ey = by - ay, L2 = ex * ex + ey * ey || 1;
+      let t = ((b.x - ax) * ex + (b.y - ay) * ey) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const dx = b.x - ax - ex * t, dy = b.y - ay - ey * t, rr = BALL_R + sr - 0.5;
+      return dx * dx + dy * dy < rr * rr;
+    };
+    const circ = (cx, cy, cr) => (b.x - cx) ** 2 + (b.y - cy) ** 2 < (BALL_R + cr - 0.5) ** 2;
+    for (const s of this.solids) if (s.type === 'seg' ? near(s.a[0], s.a[1], s.b[0], s.b[1], s.r || 2) : circ(s.c[0], s.c[1], s.r)) { hitSomething = true; break; }
+    if (!hitSomething) for (const r of this.rotors) {
+      const dxp = b.x - r.px, dyp = b.y - r.py;
+      if (dxp * dxp + dyp * dyp > (r.def.reach || 260) ** 2) continue;
+      for (const sh of r.shapes) {
+        if (sh.collide === false) continue;
+        if (sh.type === 'seg' ? near(sh.wax, sh.way, sh.wbx, sh.wby, sh.r || 2.5) : circ(sh.wx, sh.wy, sh.r)) { hitSomething = true; break; }
+      }
+      if (hitSomething) break;
+    }
+    if (!hitSomething) return;
+    const r = b.rail, [i] = r.idx(b.s);
+    // its own rail may catch it again straight away
+    this.detach(b, b.x, b.y, b.v * r.tx[i], b.v * r.ty[i], false);
+    this.route('knock:' + r.id, b);
   }
 
   // ball vs capsule segment; rotor optional (r), kinematic velocity optional (kvx, kvy)
@@ -829,7 +936,7 @@ export class World {
     b.vx += jt * tx; b.vy += jt * ty;
     b.w -= BALL_R * jt * B_INV_I;
     if (rotor) rotor.omega -= jt * rt * invI;
-    if (-vn > 45) this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat || 'wire', id: mat.id || (rotor && rotor.id) });
+    if (-vn > 45) this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat || 'wire', id: mat.id || (rotor && rotor.id), note: mat.note });
   }
 
   ballContacts() {
@@ -970,6 +1077,8 @@ export class World {
       if (b.x < bd[0] || b.x > bd[2] || b.y > bd[3] || b.y < bd[1] - 200) {
         this.stats.lost++; this.respawn(b); continue;
       }
+      // real: a ball that has stopped has stopped; only a lost one comes back
+      if (this.real) { b.still = 0; continue; }
       let moving;
       if (b.state === 'rail') moving = Math.abs(b.v) > 4 || b.rail.queue;
       else if (b.state === 'helix') moving = true;

@@ -177,20 +177,21 @@ export function makeLayout(tune = {}) {
   rotors.push({
     id: 'LBT', kind: 'bellLever', pivot: [181, 307],
     masses: [
-      { x: 135, y: 319, m: 0.9 },     // counterweight block
-      { x: 222, y: 294, m: 0.25 },    // arm
-      { x: 224, y: 272, m: 0.05 },    // Z hook
-      { x: 192, y: 245, m: 0.08 },    // rod
-      { x: 204, y: 178, m: 0.15 },    // striker
+      { x: 135, y: 319, m: 0.9, g: 'cwb' },     // counterweight block
+      { x: 222, y: 294, m: 0.25, g: 'arm' },    // arm
+      { x: 224, y: 272, m: 0.05, g: 'hook' },   // Z hook
+      { x: 192, y: 245, m: 0.08, g: 'rod' },    // rod
+      { x: 204, y: 178, m: 0.15, g: 'striker' }, // striker
     ],
     damp: 0.8, min: 0, max: 0.42, eMin: 0.22, eMax: 0.08,
     shapes: [
-      { type: 'seg', a: [140, 323], b: [256, 286], r: 3, e: 0.15, mu: 0.3, mat: 'lever' },
-      { type: 'seg', a: [222, 296], b: [223, 276], r: 2.5, e: 0.1, mu: 0.3, mat: 'lever' },
+      { type: 'seg', a: [140, 323], b: [256, 286], r: 3, e: 0.15, mu: 0.3, mat: 'lever', ga: 'cw', gb: 'arm' },
+      { type: 'seg', a: [222, 296], b: [223, 276], r: 2.5, e: 0.1, mu: 0.3, mat: 'lever', g: 'hook' },
     ],
     reach: 150,
     vis: { arm: [[132, 322], [256, 284]], hook: [[222, 294], [223, 277], [237, 263], [208, 246]],
       rod: [[176, 306], [200, 186]], striker: [204, 178, 9], block: [127, 306, 16, 12], block2: [128, 320, 14, 6] },
+    groups: { arm: ['cw', 'arm'], hook: 'hook', rod: 'rod', striker: 'striker', block: 'cwb', block2: 'cwb' },
     bell: { c: [165, 183], r: 33, side: 'min' },
     sound: { kind: 'bell', note: 86, side: 'min' },   // D6
   });
@@ -200,20 +201,21 @@ export function makeLayout(tune = {}) {
   rotors.push({
     id: 'CHM', kind: 'chimeLever', pivot: [763, 305],
     masses: [
-      { x: 717, y: 298, m: 0.3 },     // arm
-      { x: 705, y: 275, m: 0.05 },    // sickle
-      { x: 790, y: 303, m: 0.35 },    // counterweight ball
-      { x: 777, y: 408, m: 0.1 },     // hammer rod
-      { x: 787, y: 505, m: 0.25 },    // hammer
+      { x: 717, y: 298, m: 0.3, g: 'arm' },     // arm
+      { x: 705, y: 275, m: 0.05, g: 'hook' },   // sickle
+      { x: 790, y: 303, m: 0.35, g: 'cwb' },    // counterweight ball
+      { x: 777, y: 408, m: 0.1, g: 'rod' },     // hammer rod
+      { x: 787, y: 505, m: 0.25, g: 'striker' }, // hammer
     ],
     damp: 0.35, min: -0.35, max: 0.112, eMin: 0.12, eMax: 0.35,
     shapes: [
-      { type: 'seg', a: [672, 291], b: [763, 312], r: 3, e: 0.15, mu: 0.3, mat: 'lever' },
-      { type: 'seg', a: [703, 295], b: [704, 268], r: 2.5, e: 0.1, mu: 0.3, mat: 'lever' },
+      { type: 'seg', a: [672, 291], b: [763, 312], r: 3, e: 0.15, mu: 0.3, mat: 'lever', g: 'arm' },
+      { type: 'seg', a: [703, 295], b: [704, 268], r: 2.5, e: 0.1, mu: 0.3, mat: 'lever', g: 'hook' },
     ],
     reach: 120,
     vis: { arm: [[674, 282], [790, 304]], sickle: [[703, 290], [703, 268], [688, 262], [705, 240], [730, 227]],
       cw: [790, 303, 9], rod: [[766, 310], [786, 498]], hammer: [787, 505, 9.5] },
+    groups: { arm: ['arm', 'cw'], sickle: 'hook', cw: 'cwb', rod: 'rod', hammer: 'striker' },
     chime: { x0: 735, x1: 755, y0: 340, y1: 555, side: 'max' },
     sound: { kind: 'chime', note: 76, side: 'max' },  // E5
   });
@@ -223,19 +225,20 @@ export function makeLayout(tune = {}) {
   rotors.push({
     id: 'LBB', kind: 'bellLever', pivot: [762, 846],
     masses: [
-      { x: 818, y: 840, m: 0.2 },     // arm
-      { x: 840, y: 822, m: 0.04 },    // hook
-      { x: 698, y: 799, m: 0.1 },     // rod
-      { x: 636, y: 752, m: 0.3 },     // striker
+      { x: 818, y: 840, m: 0.2, g: 'arm' },     // arm
+      { x: 840, y: 822, m: 0.04, g: 'hook' },   // hook
+      { x: 698, y: 799, m: 0.1, g: 'rod' },     // rod
+      { x: 636, y: 752, m: 0.3, g: 'striker' }, // striker
     ],
     damp: 0.8, min: 0, max: 0.25, eMin: 0.2, eMax: 0.08,
     shapes: [
-      { type: 'seg', a: [766, 852], b: [868, 838], r: 3, e: 0.15, mu: 0.3, mat: 'lever' },
-      { type: 'seg', a: [838, 840], b: [839, 814], r: 2.5, e: 0.15, mu: 0.3, mat: 'lever' },
+      { type: 'seg', a: [766, 852], b: [868, 838], r: 3, e: 0.15, mu: 0.3, mat: 'lever', g: 'arm' },
+      { type: 'seg', a: [838, 840], b: [839, 814], r: 2.5, e: 0.15, mu: 0.3, mat: 'lever', g: 'hook' },
     ],
     reach: 130,
     vis: { arm: [[762, 846], [866, 831]], hook: [[838, 834], [838, 811], [857, 808], [830, 775]],
       rod: [[757, 842], [643, 758]], striker: [636, 752, 12] },
+    groups: { arm: 'arm', hook: 'hook', rod: 'rod', striker: 'striker' },
     bell: { c: [630, 793], r: 30, side: 'min' },
     sound: { kind: 'bell', note: 81, side: 'min' },   // A5
   });

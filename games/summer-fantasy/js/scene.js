@@ -8,7 +8,7 @@
 // Parts are stored in world coordinates. compile() never touches the scene:
 // it works on a copy, because the engine writes into the defs it is given.
 
-import { arc, BALL_R } from './engine.js';
+import { arc, BALL_R, Rotor, DT } from './engine.js';
 import { makeLayout } from './layout.js';
 
 const D = Math.PI / 180;
@@ -81,10 +81,100 @@ function scaleAny(v, c, k) {
   if (v.length >= 2 && typeof v[0] === 'number') return [c[0] + (v[0] - c[0]) * k, c[1] + (v[1] - c[1]) * k, ...v.slice(2).map(x => x * k)];
   return v;
 }
+// ---- a bell or chime lever is made of bars that turn on the pivot (the
+// catch arm, the striker's rod, the counterweight's arm) and things that ride
+// on their ends (the hook the ball sits in, the striker, the weight). Each
+// mass, shape and drawn piece carries its group in the layout. Lengthening a
+// bar stretches it about the pivot and carries its rider along unchanged, so
+// the hook stays the size of a ball whatever the arm does.
+const BARS = { arm: 'arm', rod: 'rod', cw: 'cw' };
+const RIDES = { hook: 'arm', striker: 'rod', cwb: 'cw' };
+export const isLever = p => !!(p.rotor && p.rotor.groups && p.rotor.sound && (p.rotor.bell || p.rotor.chime));
+
+// the length of each bar as built, measured from the pivot to its far end
+export function leverBase(d) {
+  const c = d.pivot, out = {};
+  const see = (g, q) => { const b = RIDES[g] || g; if (!BARS[b]) return; out[b] = Math.max(out[b] || 0, Math.hypot(q[0] - c[0], q[1] - c[1])); };
+  for (const m of d.masses) if (m.g) see(m.g, [m.x, m.y]);
+  for (const s of d.shapes || []) if (s.type === 'seg') { see(s.ga || s.g, s.a); see(s.gb || s.g, s.b); }
+  return out;
+}
+
+function leverAt(d, L) {
+  const c = d.pivot;
+  const k = { arm: L.arm || 1, rod: L.rod || 1, cw: L.cw || 1 };
+  const shift = {};
+  for (const m of d.masses) {
+    const b = RIDES[m.g];
+    if (b && !shift[m.g]) shift[m.g] = [(m.x - c[0]) * (k[b] - 1), (m.y - c[1]) * (k[b] - 1)];
+  }
+  const P = (q, g) => {
+    if (BARS[g]) return [c[0] + (q[0] - c[0]) * k[g], c[1] + (q[1] - c[1]) * k[g], ...q.slice(2)];
+    const s = shift[g];
+    return s ? [q[0] + s[0], q[1] + s[1], ...q.slice(2)] : q;
+  };
+  d.masses = d.masses.map(m => {
+    const [x, y] = P([m.x, m.y], m.g);
+    let w = m.m;
+    if (BARS[m.g]) w *= k[m.g];                 // a longer bar weighs more
+    if (m.g === 'striker') w *= L.strike || 1;
+    if (m.g === 'cwb') w *= L.weight || 1;
+    return { ...m, x, y, m: w };
+  });
+  d.shapes = (d.shapes || []).map(s => (s.type === 'seg' ? { ...s, a: P(s.a, s.ga || s.g), b: P(s.b, s.gb || s.g) } : { ...s, c: P(s.c, s.g) }));
+  for (const key in d.groups || {}) {
+    const g = d.groups[key], v = d.vis && d.vis[key];
+    if (!v) continue;
+    if (Array.isArray(v[0])) d.vis[key] = v.map((q, i) => P(q, Array.isArray(g) ? g[i] : g));
+    else d.vis[key] = P(v, Array.isArray(g) ? g[0] : g);
+  }
+  const s = shift.striker;
+  if (s && d.bell) d.bell.c = add(d.bell.c, s[0], s[1]);
+  if (s && d.chime) { d.chime.x0 += s[0]; d.chime.x1 += s[0]; d.chime.y0 += s[1]; d.chime.y1 += s[1]; }
+  // how far it tips: the limit on the side away from the striker's rest
+  if (L.tip && d.sound && d.sound.side) {
+    if (d.sound.side === 'min') d.max = L.tip * D; else d.min = -L.tip * D;
+  }
+  if (d.reach) d.reach = d.reach * Math.max(1, k.arm, k.cw) + 10;
+}
+
+// torque from gravity at angle theta, clockwise positive
+function gravTorque(d, theta, extra = []) {
+  const c = Math.cos(theta), s = Math.sin(theta);
+  let t = 0;
+  for (const m of [...d.masses, ...extra]) t += m.m * ((m.x - d.pivot[0]) * c - (m.y - d.pivot[1]) * s);
+  return t;
+}
+// does the lever do its job? A ball must be able to tip it, and once the ball
+// has gone it must swing back hard enough to ring. The swing back is run on
+// the engine's own pivot, so a hanging hammer that rings by swinging past its
+// resting point counts.
+export function leverCheck(p) {
+  const d = rotorAt(p), rest = d.sound.side, sg = rest === 'min' ? -1 : 1;
+  const lo = d.min ?? -1, hi = d.max ?? 1, restAt = rest === 'min' ? lo : hi, tipAt = rest === 'min' ? hi : lo;
+  const hit = d.bell ? 'bell' : 'tube', who = d.bell ? 'striker' : 'hammer';
+  const hook = d.masses.find(m => m.g === 'hook') || d.masses.find(m => m.g === 'arm');
+  if (hook && sg * gravTorque(d, restAt, [{ x: hook.x, y: hook.y, m: 1 }]) >= 0) {
+    return { tone: 'bad', text: `A ball can't tip it: the ${d.bell ? who : 'counterweight'} side is too heavy. Lengthen the catch arm or lighten the other side.` };
+  }
+  const r = new Rotor(d), ev = [];
+  r.theta = tipAt; r.omega = 0; r.transform();
+  let ring = 0;
+  for (let k = 0; k < 1800 && !ring; k++) {
+    r.step(DT, ev);
+    for (const e of ev) if (e.side === rest) ring = e.speed;
+    ev.length = 0;
+  }
+  if (!ring) return { tone: 'bad', text: `It won't swing back to ring the ${hit}. Shorten the catch arm, or change the ${who} or counterweight.` };
+  if (ring < 1) return { tone: 'warn', text: `Swings back, but only rings the ${hit} softly.` };
+  return { tone: 'ok', text: `Tips under a ball and swings back to ring the ${hit}.` };
+}
+
 // a lever, bell or pendulum at its Size: scaled at compile time, so the stored
 // part never drifts however often the size changes
 export function rotorAt(p) {
   const d = clone(p.rotor), k = p.size || 1;
+  if (p.lever && d.groups) leverAt(d, p.lever);
   if (k === 1) return d;
   const c = d.pivot, S = q => [c[0] + (q[0] - c[0]) * k, c[1] + (q[1] - c[1]) * k];
   d.masses = d.masses.map(m => { const [x, y] = S([m.x, m.y]); return m.I ? { ...m, x, y, I: m.I * k * k } : { ...m, x, y }; });
@@ -291,7 +381,201 @@ const basketFields = get => G('Basket',
 );
 
 const sizeField = range('Size', p => p.size || 1, (p, v) => { p.size = v === 1 ? undefined : v; }, 0.5, 2, 0.05, '×');
+
+// bells and chimes: every bar's length, the weights, how far it tips
+const lev = p => p.lever || (p.lever = {});
+function barField(label, bar, min, max, hint) {
+  const base = p => leverBase(p.rotor)[bar] * (p.size || 1);
+  return range(label, p => Math.round(base(p) * ((p.lever && p.lever[bar]) || 1)), (p, v) => { lev(p)[bar] = v / base(p); },
+    min, max, 1, ' px', { hint, when: p => isLever(p) && !!leverBase(p.rotor)[bar] });
+}
+const tipNow = p => { const d = p.rotor; return Math.round(Math.abs(d.sound.side === 'min' ? d.max : d.min) / D); };
+const hasRide = g => p => isLever(p) && p.rotor.masses.some(m => m.g === g);
+const leverFields = (what, hammer) => [
+  ...G('Arms',
+    { kind: 'info', text: leverCheck, when: isLever },
+    barField('Catch arm', 'arm', 30, 320, 'where the ball lands; the hook stays the same size'),
+    barField(`${hammer} arm`, 'rod', 40, 420, `the ${what} moves with it`),
+    barField('Counterweight arm', 'cw', 15, 260),
+    range('Tips up to', p => (p.lever && p.lever.tip) || tipNow(p), (p, v) => { lev(p).tip = v; }, 4, 60, 1, '°', { when: isLever }),
+  ),
+  ...G('Weights',
+    range(`${hammer} weight`, p => (p.lever && p.lever.strike) || 1, (p, v) => { lev(p).strike = v === 1 ? undefined : v; }, 0.25, 4, 0.05, '×', { when: hasRide('striker'), hint: 'heavier swings back harder and rings louder' }),
+    range('Counterweight', p => (p.lever && p.lever.weight) || 1, (p, v) => { lev(p).weight = v === 1 ? undefined : v; }, 0.25, 4, 0.05, '×', { when: hasRide('cwb') }),
+  ),
+];
 const frictionField = range('Swing friction', p => p.rotor.damp, (p, v) => { p.rotor.damp = v; }, 0.05, 2, 0.05);
+
+// ---------------------------------------------------------------- bodies
+// The newer moving parts (seesaw, T-branch, spinner, basket lever, dumper)
+// are pivoting bodies made of bars and discs, rebuilt from a few numbers on
+// every compile. They are real rigid bodies: a ball's weight tips them only
+// through the contacts it makes, the same as Summer Fantasy's own levers.
+
+const pt = (x, y) => [r1(x), r1(y)];
+function bodyDef(p, o) {
+  const d = {
+    id: p.id, kind: 'body', pivot: [p.x, p.y], masses: [], shapes: [],
+    damp: o.damp ?? 0.6, min: o.min, max: o.max, eMin: o.e ?? 0.25, eMax: o.e ?? 0.25, theta0: o.theta0 || 0,
+    reach: o.reach, clicks: o.clicks || 0, sound: o.sound,
+    vis: { color: o.color || 'lever', bars: [], discs: [], fixed: o.fixed || [] },
+  };
+  for (const b of o.bars) {
+    if (b.m) { const L = dist(b.a, b.b); d.masses.push({ x: (b.a[0] + b.b[0]) / 2, y: (b.a[1] + b.b[1]) / 2, m: b.m, I: (b.m * L * L) / 12 }); }
+    if (!b.ghost) d.shapes.push({ type: 'seg', a: b.a, b: b.b, r: b.r ?? 3, e: b.e ?? 0.15, mu: b.mu ?? 0.3, mat: b.mat || 'lever' });
+    d.vis.bars.push([b.a, b.b, b.w ?? (b.r ?? 3) * 1.3]);
+  }
+  for (const c of o.discs || []) {
+    d.masses.push({ x: c.x, y: c.y, m: c.m, I: 0.5 * c.m * c.r * c.r });
+    if (c.solid) d.shapes.push({ type: 'circle', c: [c.x, c.y], r: c.r, e: 0.2, mu: 0.3, mat: 'lever' });
+    d.vis.discs.push([c.x, c.y, c.r]);
+  }
+  for (const m of o.masses || []) d.masses.push(m);
+  return d;
+}
+// torque of gravity on a body lying as built, plus balls at given points
+const torqueAt = (d, balls = []) => d.masses.reduce((t, m) => t + m.m * (m.x - d.pivot[0]), 0) + balls.reduce((t, q) => t + (q[0] - d.pivot[0]), 0);
+
+const seesawDef = p => {
+  const L = p.L, cx = p.x - (p.off || 0), t = p.tilt * D;
+  return bodyDef(p, {
+    min: -t, max: t, theta0: p.start === 'left' ? -t : t, e: 0.2, damp: 0.5,
+    bars: [{ a: pt(cx - L / 2, p.y), b: pt(cx + L / 2, p.y), m: 0.4 * L / 200, r: 3.5, e: p.e, mu: p.mu, w: 7 }],
+    discs: p.cw ? [{ x: p.cw > 0 ? cx + L / 2 - 8 : cx - L / 2 + 8, y: p.y + 9, r: 6 + 3 * Math.abs(p.cw), m: Math.abs(p.cw) }] : [],
+    fixed: [[[p.x, p.y + 4], [p.x - 15, p.y + 34], [p.x + 15, p.y + 34]]],
+    sound: { kind: 'wood', at: [p.x, p.y + 20] }, reach: L / 2 + Math.abs(p.off || 0) + 40,
+  });
+};
+
+// the T-branch's rocker: a little tent on a post, leaning against one stop.
+// The ball always lands on the side the tent leans away from, rolls down it,
+// and its weight tips the tent over for the next ball.
+const TB = { h: 40, slope: 25, tilt: 15 };
+const rot = (q, o, t) => { const c = Math.cos(t), s = Math.sin(t), x = q[0] - o[0], y = q[1] - o[1]; return [o[0] + x * c - y * s, o[1] + x * s + y * c]; };
+function tbranchGeo(p) {
+  const A = p.arm || 46, a = TB.slope * D, t = TB.tilt * D, x = p.x, y = p.y, V = [x, y - TB.h];
+  // where the low arm's tip sits when the tent leans that way
+  const tip = rot([x - A * Math.cos(a), V[1] + A * Math.sin(a)], [x, y], -t);
+  const out = x - tip[0] - 12, drop = 34;
+  const s = (p.slope ?? 12) * D, L = p.branch ?? 110;
+  return {
+    V, left: pt(x - A * Math.cos(a), V[1] + A * Math.sin(a)), right: pt(x + A * Math.cos(a), V[1] + A * Math.sin(a)),
+    mouth: [x, y - TB.h - 100],
+    bl: [pt(x - out, y + drop), pt(x - out - L * Math.cos(s), y + drop + L * Math.sin(s))],
+    br: [pt(x + out, y + drop), pt(x + out + L * Math.cos(s), y + drop + L * Math.sin(s))],
+  };
+}
+const tbranchDef = p => {
+  const g = tbranchGeo(p), t = TB.tilt * D, { x, y } = p, my = g.mouth[1];
+  // leaning right, its apex sits right of the drop: the first ball goes left
+  return bodyDef(p, {
+    min: -t, max: t, theta0: p.first === 'right' ? -t : t, e: 0.1, damp: 1.5, color: 'teal',
+    bars: [{ a: [x, y], b: g.V, m: 0.1, r: 2.5, ghost: true }, { a: g.V, b: g.left, m: 0.15, r: 3, e: 0.1, mu: 0.2 }, { a: g.V, b: g.right, m: 0.15, r: 3, e: 0.1, mu: 0.2 }],
+    masses: [{ x: g.V[0], y: g.V[1], m: 0.06 }],
+    // the clear hopper and case around it, like the toy's
+    fixed: [
+      [[x - 62, my - 24], [x + 62, my - 24], [x + 22, my + 46], [x - 22, my + 46]],
+      [[x - 76, y - TB.h - 22], [x + 76, y - TB.h - 22], [x + 76, y + 18], [x - 76, y + 18]],
+    ],
+    reach: (p.arm || 46) + TB.h + 30,
+  });
+};
+
+const spinnerDef = p => {
+  const n = p.n, R = p.R, r0 = 9, bars = [];
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2 + (p.phase || 0) * D;
+    bars.push({ a: pt(p.x + r0 * Math.cos(a), p.y + r0 * Math.sin(a)), b: pt(p.x + R * Math.cos(a), p.y + R * Math.sin(a)), m: p.m, r: 3, mat: 'paddle', e: 0.2 });
+  }
+  return bodyDef(p, {
+    damp: p.damp, color: 'orange', bars, clicks: p.click ? n : 0,
+    discs: [{ x: p.x, y: p.y, r: r0 + 2, m: 0.05 }],
+    reach: R + 30,
+  });
+};
+
+// the basket lever: cup on one arm, a knocker on the other that strikes a wood
+// block as it swings back. Built pointing right, mirrored if dir is -1.
+function tipperGeo(p) {
+  const s = p.dir < 0 ? -1 : 1, X = dx => p.x + s * dx, y = p.y, A = p.arm, W = 34;
+  const restT = p.rest * D, kx = -p.back * Math.cos(restT), ky = p.back * Math.sin(restT);
+  return { s, X, A, W, block: [X(kx) - 18, y + ky + 9, 36, 16] };
+}
+const tipperDef = p => {
+  const { s, X, A, W, block } = tipperGeo(p), y = p.y;
+  const d = bodyDef(p, {
+    min: s > 0 ? -p.rest * D : -p.tip * D, max: s > 0 ? p.tip * D : p.rest * D, theta0: s > 0 ? -p.rest * D : p.rest * D,
+    e: 0.15, damp: 0.6,
+    bars: [
+      { a: pt(X(0), y), b: pt(X(A - W / 2), y), m: 0.12, r: 2.5, ghost: true, w: 4.5 },          // arm
+      { a: pt(X(A - W / 2), y), b: pt(X(A + W / 2), y), m: 0.08, r: 3, e: 0.05, mu: 0.5, w: 4.5 }, // the cup's floor
+      { a: pt(X(A - W / 2), y), b: pt(X(A - W / 2), y - 30), m: 0.05, r: 2.5, w: 4 },          // and its back
+      { a: pt(X(0), y), b: pt(X(-p.back), y), m: 0.04, r: 2, ghost: true, w: 3.5 },            // knocker rod
+    ],
+    discs: [{ x: X(-p.back), y, r: 6 + 4 * p.cw, m: p.cw }],
+    fixed: [[[block[0], block[1]], [block[0] + block[2], block[1]], [block[0] + block[2], block[1] + block[3]], [block[0], block[1] + block[3]]]],
+    sound: { kind: 'wood', side: s > 0 ? 'min' : 'max', at: [block[0] + 18, block[1]] },
+    reach: A + W + 30,
+  });
+  d.vis.lip = [pt(X(A + W / 2), y), pt(X(A + W / 2 + 4), y - 5)];
+  d.vis.wood = true;
+  return d;
+};
+export function tipperCheck(p) {
+  const d = tipperDef(p), { X, A } = tipperGeo(p), s = p.dir < 0 ? -1 : 1;
+  const empty = s * torqueAt(d), full = s * torqueAt(d, [[X(A), p.y]]);
+  if (empty >= 0) return { tone: 'bad', text: 'Too light on the knocker side: it will stay down. Add counterweight, or lengthen the knocker arm.' };
+  if (full <= 0) return { tone: 'bad', text: "A ball can't tip it. Lighten the counterweight, or lengthen the arm." };
+  return { tone: 'ok', text: 'Tips under a ball, empties it, and knocks the block on the way back.' };
+}
+
+// the dumper: a tray with a back wall, resting tipped back against a stop so
+// balls line up against the wall. The counterweight is set so the nth ball
+// tips it forward; they all roll off the front and it swings back.
+function dumperGeo(p) {
+  const s = p.dir < 0 ? -1 : 1, X = dx => p.x + s * dx, a = 4, W = 2 * BALL_R * p.n + 10, H = p.H;
+  const hold = (p.hold ?? 16) * D, o = [p.x, p.y];
+  const cw = [X(-36), p.y + 16];
+  // balls in a row against the back wall, with the tray at rest
+  const at = k => rot([X(a + BALL_R + 2 * BALL_R * k), p.y - BALL_R - 3], o, -s * hold);
+  const tq = (q, m = 1) => s * m * (rot(q, o, -s * hold)[0] - p.x);
+  const tray = tq([X(a + W / 2), p.y], 0.002 * W) + tq([X(a), p.y - H / 2], 0.1);
+  let balls = 0;
+  for (let k = 0; k < p.n - 1; k++) balls += s * (at(k)[0] - p.x);
+  balls += 0.5 * s * (at(p.n - 1)[0] - p.x);
+  const arm = -s * (rot(cw, o, -s * hold)[0] - p.x);
+  return { s, X, a, W, H, cw, cwm: (tray + balls) / arm };
+}
+const dumperDef = p => {
+  const { s, X, a, W, H, cw, cwm } = dumperGeo(p), y = p.y, t = p.dump * D, h = (p.hold ?? 16) * D;
+  return bodyDef(p, {
+    min: s > 0 ? -h : -t, max: s > 0 ? t : h, theta0: s > 0 ? -h : h, e: 0.1, damp: p.damp ?? 20, color: 'teal',
+    bars: [
+      { a: pt(X(a), y), b: pt(X(a + W), y), m: 0.002 * W, r: 3, e: 0.05, mu: 0.4, w: 5 },     // the tray
+      { a: pt(X(a), y), b: pt(X(a), y - H), m: 0.1, r: 3, e: 0.05, w: 5 },                  // its back wall
+      { a: pt(X(a + W), y), b: pt(X(a + W), y - 5), r: 2, e: 0.05, w: 4 },                  // a lip, too low to hold a ball
+      { a: pt(X(0), y), b: pt(cw[0], cw[1]), r: 2.5, ghost: true, w: 3.5 },                 // weight arm
+    ],
+    discs: [{ x: cw[0], y: cw[1], r: 6 + 3 * Math.sqrt(cwm), m: cwm }],
+    fixed: [[[p.x - 4, y], [p.x + 4, y], [p.x + 4, y + 70], [p.x - 4, y + 70]]],
+    sound: { kind: 'clunk', side: s > 0 ? 'min' : 'max' },
+    reach: W + a + 40,
+  });
+};
+
+// the U-rocker: two curved tracks with a gap between them at the bottom.
+// A fast ball jumps the gap; once it has slowed enough it drops through.
+function rockerPaths(p) {
+  const a = p.W / 2 - p.gap / 2, side = sg => {
+    const pts = [];
+    for (let k = 0; k <= 10; k++) {
+      const f = 0.2 + (k / 10) * (Math.PI / 2 - 0.2);
+      pts.push(pt(p.x + sg * (p.gap / 2 + a * Math.cos(f)), p.y - p.H + p.H * Math.sin(f)));
+    }
+    return pts;
+  };
+  return { left: side(-1), right: side(1).reverse() };
+}
 
 // ---------------------------------------------------------------- part types
 //
@@ -318,6 +602,13 @@ const rotorPart = (label, cat, prefix, tid, blurb, fields = []) => ({
     out.rotor(p, d);
     if (d.bell) out.deco.bells.push({ c: d.bell.c, r: d.bell.r, id: p.id });
     if (d.chime) { const { side, ...ch } = d.chime; out.deco.chimes.push({ ...ch, hang: [(ch.x0 + ch.x1) / 2, ch.y0 - 25], id: p.id }); }
+    // the bell and the tube are solid too: a ball that hits one rings it
+    const note = d.sound && d.sound.note;
+    if (d.bell && note != null) out.solid(p, { type: 'circle', c: d.bell.c, r: d.bell.r, e: 0.4, mu: 0.1, mat: 'bell', note, id: p.id });
+    if (d.chime && note != null) {
+      const c = d.chime, hx = (c.x0 + c.x1) / 2, hr = (c.x1 - c.x0) / 2;
+      out.solid(p, { type: 'seg', a: [hx, c.y0 + hr], b: [hx, c.y1 - hr], r: hr, e: 0.4, mu: 0.1, mat: 'chime', note, id: p.id });
+    }
   },
   ends: () => [],
   fields,
@@ -576,8 +867,134 @@ export const TYPES = {
     frictionField,
     sizeField,
   )),
-  bell: rotorPart('Bell', 'Sound', 'B', 'LBB', 'A ball rolls down the arm and tips it; the striker swings back and rings the bell.', [...G('Sound', noteField), ...G('Swing', sizeField, frictionField)]),
-  chime: rotorPart('Chime', 'Sound', 'K', 'CHM', 'A tubular chime. The ball tips the arm and the hammer swings back into the tube.', [...G('Sound', noteField), ...G('Swing', sizeField, frictionField)]),
+  bell: rotorPart('Bell', 'Sound', 'B', 'LBB', 'A ball rolls down the arm and tips it; the striker swings back and rings the bell.', [...G('Sound', noteField), ...leverFields('bell', 'Striker'), ...G('Swing', sizeField, frictionField)]),
+  chime: rotorPart('Chime', 'Sound', 'K', 'CHM', 'A tubular chime. The ball tips the arm and the hammer swings back into the tube.', [...G('Sound', noteField), ...leverFields('tube', 'Hammer'), ...G('Swing', sizeField, frictionField)]),
+  seesaw: {
+    label: 'Seesaw', cat: 'Motion', prefix: 'SS', blurb: 'A plank on a pivot. A ball landing on the high end tips it and rolls off the low end. With a counterweight it springs back after every ball.',
+    create: (x, y) => ({ x, y, L: 200, off: 0, tilt: 14, cw: 0, e: 0.15, mu: 0.4, start: 'right' }),
+    move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
+    flip(p) { p.off = -(p.off || 0); p.cw = -(p.cw || 0); p.start = p.start === 'left' ? 'right' : 'left'; },
+    compile(p, out) { out.rotor(p, seesawDef(p)); },
+    ends: () => [],
+    fields: [
+      ...G('Plank',
+        range('Length', p => p.L, (p, v) => { p.L = v; }, 60, 420, 2, ' px'),
+        range('Pivot position', p => p.off || 0, (p, v) => { p.off = v || undefined; }, -150, 150, 1, ' px', { hint: 'how far right of the middle the pivot sits' }),
+        range('Tilts', p => p.tilt, (p, v) => { p.tilt = v; }, 3, 40, 1, '°', { hint: 'each way, against its stops' }),
+      ),
+      ...G('Balance',
+        range('Counterweight', p => p.cw || 0, (p, v) => { p.cw = v || undefined; }, -2, 2, 0.05, '', { hint: 'minus on the left end, plus on the right. At 0 it stays the way the last ball left it' }),
+        { label: 'Starts down', kind: 'seg', options: [['left', 'Left'], ['right', 'Right']], get: p => p.start || 'right', set: (p, v) => { p.start = v; } },
+      ),
+      ...G('Feel',
+        range('Bounce', p => p.e, (p, v) => { p.e = v; }, 0, 0.8, 0.02),
+        range('Grip', p => p.mu, (p, v) => { p.mu = v; }, 0, 1, 0.05),
+      ),
+    ],
+  },
+
+  tbranch: {
+    label: 'T-branch', cat: 'Motion', prefix: 'TB', blurb: 'Drop balls in the top. Each one tips the rocker inside and goes out the other side from the last: left, right, left.',
+    create: (x, y) => ({ x, y, arm: 46, branch: 110, slope: 12, first: 'left', color: 'teal', endL: { type: 'auto' }, endR: { type: 'auto' } }),
+    move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
+    flip(p) { p.first = p.first === 'right' ? 'left' : 'right'; },
+    compile(p, out) {
+      const g = tbranchGeo(p), my = g.mouth[1];
+      out.rotor(p, tbranchDef(p));
+      for (const sg of [-1, 1]) out.solid(p, { type: 'seg', a: [p.x + sg * 50, my - 10], b: [p.x + sg * 17, my + 44], r: 2, e: 0.2, mu: 0.2, mat: 'guide' });
+      const dflt = { start: { type: 'stop', e: 0.3 }, end: { type: 'open' } };
+      out.rail(p, { id: p.id + ':L', color: p.color || 'teal', path: g.bl, start: { type: 'stop', e: 0.3 }, end: p.endL || { type: 'auto' }, posts: autoPosts(g.bl) }, dflt);
+      out.rail(p, { id: p.id + ':R', color: p.color || 'teal', path: g.br, start: { type: 'stop', e: 0.3 }, end: p.endR || { type: 'auto' }, posts: autoPosts(g.br) }, dflt);
+    },
+    ends(p) {
+      const g = tbranchGeo(p);
+      return [{ x: g.bl[1][0], y: g.bl[1][1], kind: 'end' }, { x: g.br[1][0], y: g.br[1][1], kind: 'end' }, { x: g.mouth[0], y: g.mouth[1] - 30, kind: 'mouth' }];
+    },
+    fields: [
+      ...G('Rocker',
+        { label: 'First ball goes', kind: 'seg', options: [['left', 'Left'], ['right', 'Right']], get: p => p.first || 'left', set: (p, v) => { p.first = v; } },
+        range('Arm length', p => p.arm || 46, (p, v) => { p.arm = v; }, 38, 70, 1, ' px'),
+      ),
+      ...G('Branches',
+        range('Length', p => p.branch ?? 110, (p, v) => { p.branch = v; }, 30, 400, 2, ' px'),
+        range('Slope', p => p.slope ?? 12, (p, v) => { p.slope = v; }, 2, 40, 1, '°'),
+        colorField(WIRE_COLORS),
+      ),
+    ],
+  },
+
+  spinner: {
+    label: 'Spinner', cat: 'Motion', prefix: 'SN', blurb: 'A paddle wheel on a free axle. Falling balls push the paddles round, ride one down and drop off.',
+    create: (x, y) => ({ x, y, n: 4, R: 70, m: 0.4, damp: 0.3, click: true, phase: 45 }),
+    move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
+    flip(p) { p.phase = 180 - (p.phase || 0); },
+    compile(p, out) { out.rotor(p, spinnerDef(p)); },
+    ends: () => [],
+    fields: G('Wheel',
+      range('Paddles', p => p.n, (p, v) => { p.n = v; }, 2, 8, 1),
+      range('Size', p => p.R, (p, v) => { p.R = v; }, 30, 170, 1, ' px', { hint: 'from the axle to a paddle tip' }),
+      range('Paddle weight', p => p.m, (p, v) => { p.m = v; }, 0.05, 1.5, 0.05, '', { hint: 'heavier keeps turning longer' }),
+      range('Axle friction', p => p.damp, (p, v) => { p.damp = v; }, 0.02, 2, 0.02),
+      range('Turned', p => p.phase || 0, (p, v) => { p.phase = v; }, 0, 180, 1, '°', { hint: 'where the paddles sit to begin with' }),
+      { label: 'Ratchet click', kind: 'seg', options: [['on', 'On'], ['off', 'Off']], get: p => (p.click ? 'on' : 'off'), set: (p, v) => { p.click = v === 'on'; } },
+    ),
+  },
+
+  tipper: {
+    label: 'Basket lever', cat: 'Motion', prefix: 'BV', blurb: "From Rhoads' Global Circus: a ball drops in the basket, tips the lever and rolls out. The knocker swings back and strikes the wood block.",
+    create: (x, y) => ({ x, y, dir: 1, arm: 110, back: 60, cw: 0.55, rest: 18, tip: 30 }),
+    move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
+    flip(p) { p.dir = p.dir < 0 ? 1 : -1; },
+    compile(p, out) {
+      out.rotor(p, tipperDef(p));
+      const { block: b } = tipperGeo(p);
+      out.solid(p, { type: 'seg', a: [b[0], b[1]], b: [b[0] + b[2], b[1]], r: 1, e: 0.3, mu: 0.5, mat: 'wood' });
+    },
+    ends: () => [],
+    fields: G('Lever',
+      { kind: 'info', text: tipperCheck },
+      range('Arm', p => p.arm, (p, v) => { p.arm = v; }, 60, 240, 1, ' px', { hint: 'pivot to basket; the basket stays one ball wide' }),
+      range('Knocker arm', p => p.back, (p, v) => { p.back = v; }, 25, 160, 1, ' px'),
+      range('Counterweight', p => p.cw, (p, v) => { p.cw = v; }, 0.1, 2.5, 0.05),
+      range('Rests at', p => p.rest, (p, v) => { p.rest = v; }, 4, 45, 1, '°', { hint: 'how high the basket waits' }),
+      range('Tips to', p => p.tip, (p, v) => { p.tip = v; }, 12, 60, 1, '°', { hint: 'below level; steep enough to roll the ball out' }),
+    ),
+  },
+
+  dumper: {
+    label: 'Dumper', cat: 'Motion', prefix: 'DM', blurb: 'A tray that collects balls against its back wall. When enough have lined up it pitches forward, pours them all out and swings back. Feed it from the end of a track: a ball dropped in from high can tip it early, as it would a real one.',
+    create: (x, y) => ({ x, y, dir: 1, H: 40, n: 3, hold: 16, dump: 60 }),
+    move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
+    flip(p) { p.dir = p.dir < 0 ? 1 : -1; },
+    compile(p, out) { out.rotor(p, dumperDef(p)); },
+    ends: () => [],
+    fields: G('Bucket',
+      range('Tips at', p => p.n, (p, v) => { p.n = v; }, 1, 6, 1, ' balls', { hint: 'the tray is that many balls long, and the counterweight gives way to the last one' }),
+      range('Back wall', p => p.H, (p, v) => { p.H = v; }, 20, 90, 1, ' px'),
+      range('Rests tipped back', p => p.hold ?? 16, (p, v) => { p.hold = v; }, 4, 30, 1, '°', { hint: 'more holds steadier against a ball dropped in hard' }),
+      range('Pours to', p => p.dump, (p, v) => { p.dump = v; }, 35, 80, 1, '°'),
+      range('Damper', p => p.damp ?? 20, (p, v) => { p.damp = v; }, 0, 40, 1, '', { hint: 'slows it, so a ball dropped in hard does not tip it early' }),
+    ),
+  },
+
+  rocker: {
+    label: 'U-rocker', cat: 'Tracks', prefix: 'UR', blurb: 'A valley of track with a gap at the bottom. A fast ball jumps the gap and rocks back and forth; once it slows down, it drops through.',
+    create: (x, y) => ({ x, y: y + 50, W: 360, H: 110, gap: 40, color: 'white', start: { type: 'auto' }, end: { type: 'auto' } }),
+    move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
+    compile(p, out) {
+      const { left, right } = rockerPaths(p);
+      out.rail(p, { id: p.id + ':L', color: p.color, path: left, start: p.start, end: { type: 'open' }, posts: autoPosts(left) }, { start: { type: 'stop', e: 0.3 }, end: { type: 'open' } });
+      out.rail(p, { id: p.id + ':R', color: p.color, path: right, start: { type: 'open' }, end: p.end, posts: autoPosts(right) }, { start: { type: 'open' }, end: { type: 'stop', e: 0.3 } });
+    },
+    ends(p) { const { left, right } = rockerPaths(p); return [{ x: left[0][0], y: left[0][1], kind: 'start' }, { x: last(right)[0], y: last(right)[1], kind: 'end' }]; },
+    fields: G('Shape',
+      range('Width', p => p.W, (p, v) => { p.W = v; }, 160, 800, 2, ' px'),
+      range('Depth', p => p.H, (p, v) => { p.H = v; }, 40, 320, 2, ' px', { hint: 'deeper rocks longer' }),
+      range('Gap', p => p.gap, (p, v) => { p.gap = v; }, 30, 120, 1, ' px', { hint: 'wider takes a faster ball to jump' }),
+      colorField(WIRE_COLORS),
+    ),
+  },
+
   gate: { ...rotorPart('Cradle gate', 'Motion', 'G', 'TIP', 'Holds balls back until enough of them lean on it.'), hidden: true },
 
   wood: {
@@ -747,7 +1164,7 @@ export const TYPES = {
 // a harp is a track with rods; it only needs its own entry to appear in the catalog
 for (const k of ['move', 'flip', 'compile', 'ends', 'fields']) TYPES.harp[k] = TYPES.track[k];
 
-export const CATALOG = ['track', 'curve', 'loop', 'spiral', 'basket', 'whisk', 'pendulum', 'lift', 'drop', 'ball', 'bell', 'chime', 'wood', 'pad', 'harp'];
+export const CATALOG = ['track', 'curve', 'loop', 'rocker', 'spiral', 'basket', 'whisk', 'pendulum', 'tbranch', 'seesaw', 'spinner', 'tipper', 'dumper', 'lift', 'drop', 'ball', 'bell', 'chime', 'wood', 'pad', 'harp'];
 
 // ---------------------------------------------------------------- compiling
 
@@ -768,6 +1185,10 @@ function builder() {
   out.ball = (p, b) => { out.balls.push(b); own(p).balls.push(b.id); };
   return out;
 }
+
+// Summer Fantasy runs tuned (it must never jam); anything else runs real
+// physics unless its maker switched that off
+export const isReal = scene => (scene.physics ? scene.physics === 'real' : scene.origin !== 'summer');
 
 export function compile(scene) {
   const parts = clone(scene.parts);
@@ -801,6 +1222,7 @@ export function compile(scene) {
     bounds, fit, size: [Math.max(fit[2], 10), Math.max(fit[3], 10)],
     respawnRail: out.lift && out.lift.pickup ? out.lift.pickup : null,
     own: out.own,
+    real: isReal(scene),
   };
 }
 
