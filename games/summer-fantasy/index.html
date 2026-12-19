@@ -140,6 +140,20 @@
   .info.bad{background:#fdecec;color:#b91c1c}
   .noterow{display:flex;gap:.5rem}
   .noterow select{flex:1;height:40px;border:1px solid var(--rule);border-radius:10px;padding:0 .6rem;font:600 14px var(--mono);background:#faf9f6}
+  .tinput{width:100%;height:38px;border:1px solid var(--rule);border-radius:10px;padding:0 .75rem;font:inherit;background:#faf9f6;-webkit-user-select:text;user-select:text}
+  .chk-row{display:flex;align-items:center;gap:.55rem;font-size:12.5px;color:var(--dim);margin:.55rem 0 .2rem;cursor:pointer;user-select:none}
+  .chk-row input{width:16px;height:16px;accent-color:var(--accent)}
+  .mount-status{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.5rem .7rem;border:1px solid #a7f3d0;background:#ecfdf5;color:#065f46;border-radius:10px;font-size:12.5px;font-weight:600}
+  .arm-card{border:1px solid var(--rule);border-radius:12px;padding:.65rem .7rem;margin-bottom:.6rem;background:#faf9f6}
+  .arm-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:.45rem}
+  .arm-head b{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink)}
+  .arm-head button{font-size:12px;color:#dc2626;padding:.15rem .45rem;border-radius:6px;font-weight:600}
+  .arm-head button:hover{background:#fdecec}
+  .arm-card .field{margin-bottom:.6rem}
+  .arm-card .field:last-child{margin-bottom:0}
+  .card .del{position:absolute;bottom:.45rem;right:.5rem;width:24px;height:24px;border-radius:7px;font-size:13px;color:var(--dim);display:grid;place-items:center}
+  .card .del:hover{background:#fdecec;color:#dc2626}
+  #cat-tabs{flex-wrap:wrap}
   .ghost{height:40px;padding:0 .9rem;border:1px solid var(--rule);border-radius:10px;font-weight:600;font-size:13px;background:#fff}
   .ghost:hover:not(:disabled){background:#f6f5f1}
   .actions{display:flex;gap:.45rem;border-top:1px solid var(--rule);padding-top:.9rem;margin-top:.2rem}
@@ -151,7 +165,7 @@
   .msec .row{display:flex;gap:.45rem;flex-wrap:wrap}
   .msec .row .ghost{flex:1 1 auto}
   .msec p.note{font-size:12px;color:var(--dim);margin-top:.4rem;line-height:1.4}
-  #m-name{width:100%;height:42px;border:1px solid var(--rule);border-radius:12px;padding:0 .8rem;font:600 14px var(--sans);background:#faf9f6;-webkit-user-select:text;user-select:text}
+  #m-name,#comp-name,#comp-blurb{width:100%;height:42px;border:1px solid var(--rule);border-radius:12px;padding:0 .8rem;font:600 14px var(--sans);background:#faf9f6;-webkit-user-select:text;user-select:text}
   .keys{font-size:12px;color:var(--dim);line-height:1.7}
   .keys kbd{font:600 11px var(--mono);background:#f4f3ef;border:1px solid var(--rule);border-bottom-width:2px;border-radius:5px;padding:.05rem .35rem;color:var(--ink)}
   .fine{font-size:11.5px;color:#8f8c84;line-height:1.45}
@@ -160,7 +174,7 @@
   @media (min-width:900px){
     .sheet{left:auto;right:max(.8rem,env(safe-area-inset-right));top:calc(max(.6rem,env(safe-area-inset-top)) + 4.4rem);bottom:auto;
       width:24rem;max-height:calc(100vh - 6rem);border:1px solid var(--rule);border-radius:var(--r);animation:none}
-    #sheet-parts{width:36rem}
+    #sheet-parts{width:38rem}
     .grab{display:none}
     #top{max-width:none;margin:0;right:auto;min-width:32rem}
   }
@@ -194,7 +208,7 @@
     <svg class="i i-on" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>
     <svg class="i i-off" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>
   </button>
-  <button id="menu" class="icon" aria-label="Menu" title="Machines, files and looks">
+  <button id="menu" class="icon" aria-label="Menu" title="Machines and files">
     <svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/></svg>
   </button>
 </header>
@@ -230,7 +244,6 @@
   <button id="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg class="i" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
   <button id="redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg class="i" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
   <span class="sep"></span>
-  <button id="draw" aria-pressed="false" title="Draw a straight track: drag on the machine (t)"><svg class="i" viewBox="0 0 24 24"><path d="M4 18L20 8"/><circle cx="4" cy="18" r="2" fill="currentColor"/><circle cx="20" cy="8" r="2" fill="currentColor"/></svg><span class="hide-s">Track</span></button>
   <button id="add" class="primary" title="Add a part (a)"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Parts</button>
   <span class="sep"></span>
   <button id="grid" aria-pressed="false" aria-label="Snap to grid" title="Snap to grid (g)"><svg class="i" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 12h16M12 4v16"/></svg></button>
@@ -242,6 +255,7 @@
 <div id="selbar" class="glass" hidden>
   <span id="sel-name"></span>
   <button id="sel-edit" title="Edit"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span class="hide-s">Edit</span></button>
+  <button id="sel-save" title="Save selection as a reusable component"><svg class="i" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg><span class="hide-s">Save</span></button>
   <button id="sel-dup" aria-label="Duplicate" title="Duplicate (Ctrl+D)"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>
   <button id="sel-flip" aria-label="Flip" title="Flip left to right (f)"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v18M8 7l-5 5 5 5V7zM16 7l5 5-5 5V7z"/></svg></button>
   <button id="sel-del" aria-label="Delete" title="Delete (Del)"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
@@ -259,9 +273,11 @@
     <input id="cat-search" type="search" placeholder="Search parts" aria-label="Search parts" autocomplete="off">
     <div id="cat-tabs">
       <button data-cat="All" aria-pressed="true">All</button>
-      <button data-cat="Tracks">Tracks</button>
+      <button data-cat="Track">Track</button>
       <button data-cat="Motion">Motion</button>
       <button data-cat="Sound">Sound</button>
+      <button data-cat="Decorations">Decorations</button>
+      <button data-cat="My Components">My Components</button>
     </div>
   </div>
   <div class="body"><div id="cat-grid"></div></div>
@@ -306,15 +322,6 @@
         <button id="m-import" class="ghost">Open a file</button>
       </div>
     </div>
-    <div class="msec">
-      <h3>Look</h3>
-      <div class="seg small" id="m-look"><button data-v="studio">Studio</button><button data-v="gallery">Gallery</button></div>
-      <p class="note" id="m-look-note"></p>
-    </div>
-    <div class="msec">
-      <h3>Colours</h3>
-      <div class="seg small" id="m-pal"><button data-v="summer">Summer</button><button data-v="winter">Winter</button></div>
-    </div>
     <div class="msec" id="m-frame-row">
       <h3>Frame</h3>
       <div class="seg small" id="m-frame"><button data-v="show">Show</button><button data-v="hide">Hide</button></div>
@@ -330,9 +337,28 @@
       <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo &middot; <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate &middot; <kbd>F</kbd> flip &middot;
       <kbd>G</kbd> grid &middot; <kbd>O</kbd> physical bounds &middot; arrows nudge &middot; <kbd>0</kbd> fit &middot; <kbd>R</kbd> reset &middot; <kbd>M</kbd> sound &middot;
       <kbd>T</kbd> draw a track &middot; hold <kbd>Shift</kbd> to lock angles &middot;
-      <kbd>Shift</kbd>+click to pick several, <kbd>Shift</kbd>+drag to box them &middot; <kbd>Ctrl</kbd>+<kbd>A</kbd> pick all &middot; <kbd>P</kbd> real or tuned physics
+      <kbd>Shift</kbd>+click to pick several, <kbd>Shift</kbd>+drag to box them &amp; save to <b>My Components</b> &middot; <kbd>Ctrl</kbd>+<kbd>A</kbd> pick all &middot; <kbd>P</kbd> real or tuned physics
     </div>
     <p class="fine">After George Rhoads&rsquo; <i>Summer Fantasy</i> (Creative Machines). A fan tribute, not affiliated.</p>
+  </div>
+</section>
+
+<section id="sheet-save" class="sheet" hidden aria-label="Save component">
+  <div class="grab"></div>
+  <header><h2>Save to My Components</h2><button class="icon close" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body">
+    <div class="msec">
+      <h3>Component name</h3>
+      <input id="comp-name" maxlength="40" placeholder="e.g. Striker + Chime">
+    </div>
+    <div class="msec">
+      <h3>Description</h3>
+      <input id="comp-blurb" maxlength="90" placeholder="Optional note about what it does">
+    </div>
+    <div class="actions">
+      <button id="comp-cancel" class="ghost">Cancel</button>
+      <button id="comp-confirm" class="ghost" style="background:var(--accent);border-color:var(--accent);color:#fff">Save component</button>
+    </div>
   </div>
 </section>
 
