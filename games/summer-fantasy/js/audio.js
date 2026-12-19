@@ -216,12 +216,134 @@ export class Sound {
     ], a, { tick: { f: 3200, q: 2, dur: 0.015, a: 0.35 } });
   }
 
-  wood(x, y, v) {
-    if (!this.allow('wood', 0.04)) return;
-    const f = 760 * (1 + (Math.random() - 0.5) * 0.03);
+  wood(x, y, v, tone = 760, key = 'wood') {
+    if (!this.allow(key, 0.04)) return;
+    const f = tone * (1 + (Math.random() - 0.5) * 0.03);
     const a = 0.3 * Math.min(1, 0.25 + v);
     this.modal(x, y, f, [[1, 1, 0.045], [2.47, 0.35, 0.025], [3.9, 0.15, 0.015]], a, { wet: 0.5 });
     this.noiseBurst(x, y, 1400, 3, 0.03, a * 0.5, 0.3);
+  }
+
+  // a drum skin: the struck membrane's partials, pitch falling as the skin
+  // relaxes, a thud of air, and the snare wires if it has them
+  drum(x, y, v, snd = {}, key = 'drum') {
+    if (!this.allow(key, 0.03)) return;
+    const ctx = this.ctx, t = ctx.currentTime + 0.002;
+    const f0 = snd.hz || 110, size = snd.size || 90;
+    const a = 0.34 * Math.min(1, 0.2 + v);
+    const note = this.begin('music', x, y, a, 0.45);
+    const tau = 0.09 + size / 700;
+    for (const [ratio, amp, k] of [[1, 1, 1], [1.59, 0.45, 0.6], [2.14, 0.3, 0.45], [2.3, 0.22, 0.4], [2.65, 0.15, 0.3], [2.92, 0.1, 0.25]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), f = f0 * ratio;
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f * (1 + 0.25 * Math.min(1, v)), t);
+      o.frequency.exponentialRampToValueAtTime(f, t + 0.05);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(amp, t + 0.002);
+      g.gain.setTargetAtTime(0, t + 0.004, tau * k);
+      o.connect(g); g.connect(note.gn);
+      const stop = t + 0.01 + tau * k * 6;
+      o.start(t); o.stop(stop); note.srcs.push(o); note.end = Math.max(note.end, stop);
+    }
+    this.noiseBurst(x, y, Math.min(2400, f0 * 6), 0.7, 0.03, a * 0.6, 0.2, 'lowpass', note);
+    if (snd.snare) this.noiseBurst(x, y, 4200, 0.9, 0.16 + size / 1500, a * 0.55, 0.35, 'bandpass', note);
+  }
+
+  // the shell or the hoop: a hard knock
+  rim(x, y, v, snd = {}) {
+    if (!this.allow('rim', 0.03)) return;
+    const a = 0.16 * Math.min(1, 0.2 + v), f = 1100 * (90 / (snd.size || 90)) ** 0.3;
+    this.modal(x, y, f, [[1, 1, 0.035], [1.7, 0.6, 0.02], [2.9, 0.3, 0.012]], a, { wet: 0.35, pool: 'fx' });
+    this.noiseBurst(x, y, 3000, 1.2, 0.02, a * 0.6, 0.2);
+  }
+
+  // a cymbal: a cluster of clashing metal partials over a long hiss
+  cymbal(x, y, v, snd = {}, key = 'cymbal') {
+    if (!this.allow(key, 0.05)) return;
+    const ctx = this.ctx, t = ctx.currentTime + 0.002;
+    const kind = snd.kind || 'crash', size = snd.size || 110, dark = 110 / size;
+    const K = { crash: [2.2, 1, 3000], ride: [1.6, 0.5, 5200], splash: [0.8, 0.9, 4200], hat: [0.09, 0.8, 7500] }[kind] || [2, 1, 3000];
+    const ring = K[0] * Math.sqrt(size / 110), a = 0.2 * Math.min(1, 0.25 + v);
+    const note = this.begin('music', x, y, a, 0.6);
+    // the wash
+    const src = ctx.createBufferSource(); src.buffer = this.noise; src.loop = true;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = K[2] * Math.min(1.3, dark);
+    const pk = ctx.createBiquadFilter(); pk.type = 'peaking'; pk.frequency.value = 6000 * dark; pk.gain.value = 6; pk.Q.value = 0.8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(K[1] * 0.9, t + 0.004);
+    g.gain.setTargetAtTime(K[1] * 0.35, t + 0.01, 0.06);
+    g.gain.setTargetAtTime(0, t + 0.08, ring / 3);
+    src.connect(hp); hp.connect(pk); pk.connect(g); g.connect(note.gn);
+    const stop = t + 0.1 + ring * 2;
+    src.start(t, Math.random()); src.stop(stop); note.srcs.push(src); note.end = Math.max(note.end, stop);
+    // the metal: inharmonic partials, a ride's bell ping strongest
+    const f0 = 340 * dark;
+    const P = kind === 'ride' ? [[1, 1, 1.2], [2.76, 0.5, 0.8], [5.4, 0.3, 0.5]] : [[1.3, 0.3, 0.5], [2.19, 0.25, 0.45], [3.71, 0.22, 0.4], [5.03, 0.2, 0.35], [6.89, 0.18, 0.3], [9.4, 0.14, 0.25], [12.7, 0.1, 0.2]];
+    for (const [r, amp, tk] of P) {
+      const o = ctx.createOscillator(), og = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = f0 * r * (1 + (Math.random() - 0.5) * 0.01);
+      og.gain.setValueAtTime(0, t); og.gain.linearRampToValueAtTime(amp * 0.4, t + 0.002);
+      og.gain.setTargetAtTime(0, t + 0.004, tk * ring / 2);
+      o.connect(og); og.connect(note.gn);
+      const st = t + 0.01 + tk * ring * 3;
+      o.start(t); o.stop(st); note.srcs.push(o);
+    }
+  }
+
+  // a plucked string, made the way a real one sounds: a burst of noise
+  // circulating round a delay the length of one wave, losing its highs as it
+  // goes. Worked out once per note and kept.
+  string(note, x, y, v, snd = {}, key = 'str' + note) {
+    if (!this.allow(key, 0.025)) return;
+    const ctx = this.ctx, t = ctx.currentTime + 0.002;
+    const color = snd.color || 'steel', id = note + ':' + color;
+    this.strings = this.strings || {};
+    let rec = this.strings[id];
+    if (!rec) {
+      const sr = ctx.sampleRate, f = midi(note), N = Math.max(2, Math.floor(sr / f - 0.5));
+      const [loss, bright, secs] = { steel: [0.9985, 0.5, 3.2], brass: [0.9975, 0.42, 2.6], nylon: [0.995, 0.3, 1.8] }[color] || [0.9985, 0.5, 3];
+      const len = Math.floor(sr * secs * Math.min(1.4, Math.max(0.6, 200 / f))), buf = ctx.createBuffer(1, len, sr), y = buf.getChannelData(0);
+      // the pluck: noise, softened more for a darker string
+      let lp = 0;
+      for (let i = 0; i < N; i++) { lp += bright * ((Math.random() * 2 - 1) - lp); y[i] = lp; }
+      // each trip round the loop loses a little, and its highs most: low
+      // notes make fewer trips a second, so they ring longer
+      const keep = Math.pow(loss, Math.sqrt(440 / Math.max(60, f)) * 0.5);
+      for (let i = N; i < len; i++) y[i] = keep * 0.5 * (y[i - N] + (i > N ? y[i - N - 1] : 0));
+      let peak = 1e-6; for (let i = 0; i < Math.min(len, N * 4); i++) peak = Math.max(peak, Math.abs(y[i]));
+      rec = this.strings[id] = { buf, rate: f / (sr / (N + 0.5)), gain: 1 / peak };
+    }
+    const a = 0.2 * Math.min(1, 0.25 + v);
+    const n = this.begin('music', x, y, a * rec.gain, 0.5);
+    const src = ctx.createBufferSource(); src.buffer = rec.buf; src.playbackRate.value = rec.rate;
+    src.connect(n.gn);
+    src.start(t); n.srcs.push(src); n.end = t + rec.buf.duration / rec.rate;
+    if (v > 0.5) this.noiseBurst(x, y, 2500, 1, 0.012, a * 0.3, 0.1, 'bandpass', n);
+  }
+
+  // a bumper's rubber skirt: a dull thump, and the ding of its bell if it has one
+  bumper(x, y, v, note, key = 'bumper') {
+    if (!this.allow(key, 0.04)) return;
+    const a = 0.2 * Math.min(1, 0.25 + v);
+    this.modal(x, y, 180, [[1, 1, 0.05], [2.2, 0.3, 0.03]], a, { wet: 0.25, pool: 'fx' });
+    if (note != null) this.modal(x, y, midi(note), [[1, 1, 0.5], [2.0, 0.35, 0.25], [3.01, 0.2, 0.12], [4.17, 0.12, 0.08]], a * 0.8, { tick: { f: 6000, q: 1.5, dur: 0.01, a: 0.4 } });
+  }
+  // the coil firing: a bumper's ring snapping out, a flipper going up
+  snap(x, y, v, key = 'snap') {
+    if (!this.allow(key, 0.03)) return;
+    const a = 0.14 * Math.min(1, 0.4 + v);
+    this.noiseBurst(x, y, 1900, 1.4, 0.035, a, 0.15);
+    this.modal(x, y, 95, [[1, 1, 0.06], [2.6, 0.4, 0.02]], a * 1.4, { wet: 0.15, pool: 'fx' });
+  }
+  // a rubber band thwacked: a low bend down and a slap
+  band(x, y, v, key = 'band') {
+    if (!this.allow(key, 0.04)) return;
+    const ctx = this.ctx, t = ctx.currentTime + 0.001, a = 0.22 * Math.min(1, 0.2 + v);
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.12);
+    g.gain.setValueAtTime(a, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    const note = this.begin('fx', x, y, 1, 0.2);
+    o.connect(g); g.connect(note.gn); o.start(t); o.stop(t + 0.2); note.srcs.push(o); note.end = t + 0.2;
+    this.noiseBurst(x, y, 900, 1, 0.025, a * 0.5, 0.15, 'lowpass', note);
   }
 
   harp(i, x, y, v) {
@@ -290,9 +412,11 @@ export class Sound {
     const v = (e.speed || 0);
     switch (e.type) {
       case 'limit': {
+        if (e.struck) break;   // its striker met an instrument: that sounds instead
         const r = e.rotor, snd = r.def.sound;
         const k = Math.min(1, e.speed / 3);
         if (snd && snd.kind === 'clunk') this.clunk(r.px, r.py, k * 0.5);
+        else if (snd && snd.kind === 'flipper') this.tick(r.px, r.py, k * 0.3, 700, 'flipstop');
         else if (snd && snd.kind === 'wood' && (!snd.side || snd.side === e.side)) this.wood(snd.at ? snd.at[0] : r.px, snd.at ? snd.at[1] : r.py, k);
         else if (snd && (!snd.side || snd.side === e.side) && snd.kind === 'bell' && r.def.bell) this.bell(snd.note, r.def.bell.c[0], r.def.bell.c[1], k, r.id);
         else if (snd && (!snd.side || snd.side === e.side) && snd.kind === 'chime' && r.def.chime) {
@@ -302,9 +426,18 @@ export class Sound {
         break;
       }
       case 'hit':
-        if (e.mat === 'bell') this.bell(e.note, e.x, e.y, Math.min(1, v / 700), e.id);
-        else if (e.mat === 'chime') this.chime(e.note, e.x, e.y, Math.min(1, v / 700), e.id);
-        else if (e.mat === 'wood') this.wood(e.x, e.y, v / 900);
+        if (e.mat === 'bell') this.bell(e.note, e.x, e.y, Math.min(1, v / 450), e.id);
+        else if (e.mat === 'chime') this.chime(e.note, e.x, e.y, Math.min(1, v / 450), e.id);
+        else if (e.mat === 'wood') this.wood(e.x, e.y, v / 700, e.snd && e.snd.tone, 'wood:' + e.id);
+        else if (e.mat === 'drum') this.drum(e.x, e.y, v / 1400, e.snd, 'drum:' + e.id);
+        else if (e.mat === 'rim') this.rim(e.x, e.y, v / 900, e.snd);
+        else if (e.mat === 'cymbal') this.cymbal(e.x, e.y, v / 1200, e.snd, 'cym:' + e.id);
+        else if (e.mat === 'string') this.string(e.note, e.x, e.y, v / 1200, e.snd, 'str:' + e.id);
+        else if (e.mat === 'peg') this.tick(e.x, e.y, v / 900, 1800, 'peg');
+        else if (e.mat === 'bumper') this.bumper(e.x, e.y, v / 1200, e.note, 'bumper:' + e.id);
+        else if (e.mat === 'band') this.band(e.x, e.y, v / 1400, 'band:' + e.id);
+        else if (e.mat === 'post') this.tick(e.x, e.y, v / 900, 1500, 'post');
+        else if (e.mat === 'flipper') this.band(e.x, e.y, v / 2200, 'flipper');
         else if (e.mat === 'pad') this.thock(e.x, e.y, v / 900);
         else if (e.mat === 'whisk') this.twang(e.x, e.y, v / 900, (e.x | 0) % 7);
         else if (e.mat === 'plate') this.clunk(e.x, e.y, v / 1200);
@@ -318,6 +451,8 @@ export class Sound {
         break;
       case 'stop': if (e.mat === 'gate') this.clunk(e.x, e.y, v / 900); else this.tick(e.x, e.y, v / 700, 2300, 'stop'); break;
       case 'clack': this.clack(e.x, e.y, v / 500); break;
+      case 'kick': this.snap(e.x, e.y, 0.6, 'kick:' + e.id); break;
+      case 'flip': if (e.up) this.snap(e.x, e.y, 0.5, 'flip:' + e.id); else this.tick(e.x, e.y, 0.25, 1100, 'flipdown'); break;
       case 'harp': this.harp(e.i, e.x, e.y, v / 700); break;
       case 'twang': this.twang(e.x, e.y, v / 900, e.prong); break;
       case 'catch': if (e.quiet) this.tick(e.x, e.y, 0.3, 2200, 'exit'); else this.twang(e.x, e.y, 0.5, 3); break;
@@ -334,7 +469,12 @@ export class Sound {
     if (!this.live) return;
     if (inst.what.startsWith('bell')) this.bell(inst.note ?? (inst.what === 'bell1' ? 81 : 86), inst.x, inst.y, 1, inst.id);
     else if (inst.what === 'chime') this.chime(inst.note ?? 76, inst.x, inst.y, 1, inst.id);
-    else if (inst.what === 'wood') this.wood(inst.x, inst.y, 1);
+    else if (inst.what === 'wood') this.wood(inst.x, inst.y, 1, inst.snd && inst.snd.tone);
+    else if (inst.what === 'bumper') this.bumper(inst.x, inst.y, 0.8, inst.note, 'bumper:' + inst.id);
+    else if (inst.what === 'band') this.band(inst.x, inst.y, 0.7, 'band:' + inst.id);
+    else if (inst.what === 'drum') this.drum(inst.x, inst.y, 0.8, inst.snd, 'drum:' + inst.id);
+    else if (inst.what === 'cymbal') this.cymbal(inst.x, inst.y, 0.8, inst.snd, 'cym:' + inst.id);
+    else if (inst.what === 'string') this.string(inst.note, inst.x, inst.y, 0.8, inst.snd, 'str:' + inst.id);
     else if (inst.what === 'harp') this.harp(inst.i, inst.x, inst.y, 1);
     else if (inst.what.startsWith('pad')) this.thock(inst.x, inst.y, 1);
   }

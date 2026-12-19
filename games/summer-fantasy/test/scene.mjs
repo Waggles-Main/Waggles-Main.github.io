@@ -7,9 +7,9 @@
 //
 //   node test/scene.mjs
 
-import { World, DT } from '../js/engine.js';
+import { World, DT, G, BALL_R } from '../js/engine.js';
 import { makeLayout } from '../js/layout.js';
-import { compile, fromLayout, PRESETS, CATALOG, newPart, movePart, flipPart, duplicatePart, canFlip, TYPES, deserialize, leverCheck, tipperCheck, isReal } from '../js/scene.js';
+import { compile, fromLayout, PRESETS, CATALOG, newPart, newKit, movePart, flipPart, duplicatePart, canFlip, TYPES, deserialize, leverCheck, tipperCheck, isReal, rotorAt, strikeHead, migrate, remount } from '../js/scene.js';
 
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
@@ -20,15 +20,19 @@ const L = makeLayout();
 const C = compile(fromLayout(L));
 const norm = r => ({ ...r, start: r.start || { type: 'stop' }, end: r.end || { type: 'open' } });
 for (const k of ['rails', 'rotors', 'helices', 'funnels', 'solids', 'lift', 'bounds', 'respawnRail']) {
-  // the compile adds the bells and the chime tube as solids, so balls can ring them
-  const a = k === 'rails' ? L.rails.map(norm) : L[k], b = k === 'solids' ? C[k].filter(q => q.mat !== 'bell' && q.mat !== 'chime') : C[k];
+  // the compile adds the bells and the chime tube as solids, so balls can ring
+  // them; the levers no longer carry their instrument or its sound
+  const a0 = k === 'rails' ? L.rails.map(norm) : L[k], b0 = k === 'solids' ? C[k].filter(q => q.mat !== 'bell' && q.mat !== 'chime') : C[k];
+  const drop = { rotors: ['sound', 'bell', 'chime', 'strikeSide', 'strikers'], solids: ['inst', 'id'] }[k] || [];
+  const strip = v => (v == null ? v : JSON.parse(JSON.stringify(v, (kk, x) => (drop.includes(kk) ? undefined : x))));
+  const a = strip(a0), b = strip(b0);
   const same = canon(a) === canon(b);
   ok(same, `round trip: ${k}`);
   if (!same && Array.isArray(a)) for (let i = 0; i < a.length; i++) if (canon(a[i]) !== canon(b[i])) { console.log('  first diff at', i, '\n  want', canon(a[i]).slice(0, 400), '\n  got ', canon(b[i] || null).slice(0, 400)); break; }
 }
 for (const k of ['bells', 'pads', 'plates', 'panel', 'stands', 'plaque', 'motor', 'harp', 'wood', 'chime', 'liftGuide']) {
   const a = L.deco[k], b = C.deco[k];
-  const strip = v => JSON.parse(JSON.stringify(v, (kk, x) => (kk === 'id' || kk === 'tilt' ? undefined : x)));
+  const strip = v => JSON.parse(JSON.stringify(v, (kk, x) => (['id', 'tilt', 'kind', 'note'].includes(kk) ? undefined : x)));
   ok(canon(strip(a)) === canon(strip(b)), `round trip: deco.${k}`);
 }
 
@@ -201,22 +205,26 @@ function drop(scene, x, y, secs = 3) {
   ok(bad === 0, 'and the machine still runs');
 }
 
-// ---- 12. bells and chimes: arm lengths and weights
+// ---- 12. levers: arm lengths and weights, and what they strike
 {
   const sf = PRESETS.summer();
   for (const id of ['LBT', 'CHM', 'LBB']) {
-    const p = sf.parts.find(q => q.id === id), c = leverCheck(p);
-    ok(c.tone === 'ok', `${id} as built rings: ${c.text}`);
+    const p = sf.parts.find(q => q.id === id), c = leverCheck(p, sf);
+    ok(c.tone === 'ok', `${id} as built strikes: ${c.text}`);
   }
   const t = { v: 1, parts: [] };
-  const b = newPart(t, 'bell', 500, 500);
-  const F = Object.fromEntries(TYPES.bell.fields.map(f => [f.label, f]));
-  const was = compile(t).rotors[0].bell.c.slice();
-  F['Striker arm'].set(b, F['Striker arm'].get(b) * 1.4);
-  const now = compile(t).rotors[0].bell.c;
-  ok(Math.hypot(now[0] - was[0], now[1] - was[1]) > 10, 'a longer striker arm takes the bell out with it');
-  F['Striker weight'].set(b, 3);
-  ok(leverCheck(b).tone === 'bad', `a striker three times as heavy: "${leverCheck(b).text}"`);
+  const [l, b] = newKit(t, 'belllever', 500, 500);
+  ok(l.type === 'lever' && b.type === 'bell', 'the bell-and-lever kit places a lever and a bell');
+  ok(leverCheck(l, t).tone === 'ok', `and the lever strikes it: "${leverCheck(l, t).text}"`);
+  const F = Object.fromEntries(TYPES.lever.fields.map(f => [f.label, f]));
+  const was = strikeHead(rotorAt(l));
+  F['Striker arm'].set(l, F['Striker arm'].get(l) * 1.4);
+  const now = strikeHead(rotorAt(l));
+  ok(Math.hypot(now.x - was.x, now.y - was.y) > 10, 'a longer striker arm moves where the striker lands');
+  ok(leverCheck(l, t).tone === 'warn', `and then it strikes nothing: "${leverCheck(l, t).text}"`);
+  F['Striker arm'].set(l, F['Striker arm'].get(l) / 1.4);
+  F['Striker weight'].set(l, 3);
+  ok(leverCheck(l, t).tone === 'bad', `a striker three times as heavy: "${leverCheck(l, t).text}"`);
 }
 
 // a scene of one part type with a ball drop, run for a while
@@ -329,15 +337,13 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
 // ---- 20. a ball that hits a bell or the chime tube rings it
 {
   const r = runParts(t => {
-    const b = newPart(t, 'bell', 500, 500);
-    const c = compile(t).rotors[0].bell.c;
+    const b = newPart(t, 'bell', 500, 500), c = [b.x, b.y];
     newPart(t, 'ball', c[0] + 4, c[1] - 120); newPart(t, 'drop', 2000, 100).every = 99;
   }, 1);
   const hit = r.ev.find(e => e.type === 'hit' && e.mat === 'bell');
   ok(hit && hit.note === 81, `a ball dropped on a bell rings it (${hit ? 'note ' + hit.note : 'silent'})`);
   const r2 = runParts(t => {
-    newPart(t, 'chime', 500, 500);
-    const c = compile(t).rotors[0].chime;
+    const k = newPart(t, 'chime', 500, 500), c = { x0: k.x - k.w / 2, x1: k.x + k.w / 2, y0: k.y, y1: k.y + k.len };
     newPart(t, 'ball', c.x0 - 40, (c.y0 + c.y1) / 2 - 60); newPart(t, 'drop', 2000, 100).every = 99;
     const tr = newPart(t, 'track', 0, 0); tr.pts = [[c.x0 - 120, (c.y0 + c.y1) / 2 - 20], [c.x0 - 30, (c.y0 + c.y1) / 2]]; tr.end = { type: 'open' };
   }, 2);
@@ -355,11 +361,255 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
 {
   const t = PRESETS.blank();
   let bad = 0;
-  for (const type of ['tbranch', 'seesaw', 'spinner', 'tipper', 'dumper', 'rocker']) {
+  for (const type of ['tbranch', 'seesaw', 'spinner', 'tipper', 'dumper', 'rocker', 'lever', 'hammer', 'bell', 'chime', 'drum', 'cymbal', 'string', 'wood', 'flipper', 'bumper', 'band']) {
     const p = newPart(t, type, 600, 400);
     try { movePart(p, 40, -20); if (canFlip(p)) flipPart(p); duplicatePart(t, p); compile(t); } catch (e) { bad++; console.log('  ', type, e.message); }
   }
   ok(bad === 0, 'new parts move, flip and copy');
+}
+
+// ---- 23. moving parts meet the things they swing into
+{
+  // a seesaw built to tip onto a wood block: the block stops it and knocks
+  let most = 0;
+  const r = runParts(t => {
+    const s = newPart(t, 'seesaw', 135, 232); Object.assign(s, { L: 277, off: -96, tilt: 30, cw: 0, start: 'left' });
+    const w = newPart(t, 'wood', 350, 330); w.tilt = 17;
+    newPart(t, 'drop', 3000, 100).every = 99;
+  }, 2, 0, 3, w => { most = Math.max(most, w.rotors[0].theta); });
+  const by = r.ev.filter(e => e.type === 'hit' && e.mat === 'wood' && e.by === 'SS1');
+  ok(by.length > 0 && most < 20 * Math.PI / 180, `a seesaw tipping onto a wood block knocks it (${by.length}) and rests on it at ${(most * 180 / Math.PI).toFixed(1)}°, short of its 30° stop`);
+  // two spinners close enough to touch push each other round
+  let moved = 0;
+  const r2 = runParts(t => { newPart(t, 'spinner', 500, 500); newPart(t, 'spinner', 590, 500); newPart(t, 'drop', 3000, 100).every = 99; }, 1.5, 0, 3, w => {
+    if (w.time < 0.01) w.rotors[0].omega = -6;
+    moved = Math.max(moved, Math.abs(w.rotors[1].theta));
+  });
+  ok(moved > 0.05, `a spinner turned into another pushes it round (${(moved * 180 / Math.PI).toFixed(0)}°)`);
+  ok(r.nan + r2.nan === 0, 'no lost numbers');
+}
+
+// ---- 24. drums, strings, cymbals
+{
+  const bounce = ten => {
+    let top = 1e9, up = false;
+    runParts(t => { const d = newPart(t, 'drum', 500, 600); d.tension = ten; newPart(t, 'ball', 500, 300); newPart(t, 'drop', 3000, 100).every = 99; }, 1.4, 0, 3, w => {
+      const b = w.balls[0]; if (!b) return; if (b.vy < 0) up = true; if (up) top = Math.min(top, b.y);
+    });
+    return 600 - 15.5 - top;
+  };
+  const lo = bounce(0.2), hi = bounce(0.9);
+  ok(lo > 40 && hi > lo + 40, `a tighter drum throws the ball higher (${lo.toFixed(0)} px loose, ${hi.toFixed(0)} px tight, from 285)`);
+  const give = ten => {
+    let deep = 0, below = false;
+    const r = runParts(t => { const s = newPart(t, 'string', 500, 600); s.tension = ten; newPart(t, 'ball', 500, 400); newPart(t, 'drop', 3000, 100).every = 99; }, 2, 0, 3, w => {
+      const b = w.balls[0]; if (!b) return; deep = Math.max(deep, b.y - 585); if (b.y > 640) below = true;
+    });
+    return { deep, below, hits: r.ev.filter(e => e.type === 'hit' && e.mat === 'string' && e.note === 52).length };
+  };
+  const slack = give(0.1), tight = give(1);
+  ok(slack.deep > tight.deep * 2 && slack.deep > 25, `a slack string gives under a ball like a trampoline (${slack.deep.toFixed(0)} px, tight ${tight.deep.toFixed(0)} px)`);
+  ok(!slack.below && !tight.below && slack.hits > 1, `the ball never goes through, and each bounce plucks it (${slack.hits} plucks)`);
+  let swing = 0;
+  const c = runParts(t => { newPart(t, 'cymbal', 500, 500); newPart(t, 'ball', 470, 300); newPart(t, 'drop', 3000, 100).every = 99; }, 3, 0, 3, w => { swing = Math.max(swing, Math.abs(w.rotors[0].theta)); });
+  ok(c.ev.some(e => e.type === 'hit' && e.mat === 'cymbal') && swing > 0.05 && swing < 0.45, `a ball crashes the cymbal, which rocks ${(swing * 180 / Math.PI).toFixed(0)}° on its spring`);
+}
+
+// ---- 25. mounting: a bell on a spinner turns with it and still rings
+{
+  const t = { v: 1, name: 't', origin: 'blank', parts: [], balls: 0, minBalls: 0 };
+  const sp = newPart(t, 'spinner', 500, 500), b = newPart(t, 'bell', 540, 460);
+  b.r = 14;
+  b.on = sp.id;
+  const L = compile(t);
+  ok(L.own[b.id].mount === sp.id && L.rotors[0].shapes.some(s => s.id === b.id && s.mat === 'bell'), 'a mounted bell becomes part of the spinner');
+  ok(!L.solids.some(s => s.id === b.id), 'and is no longer fixed to the frame');
+  const w = new World(L, { seed: 1 }); w.populate(0);
+  w.rotors[0].omega = 3;
+  let hits = 0;
+  for (let k = 0; k < 0.5 / DT; k++) w.step(DT);
+  const sh = w.rotors[0].shapes.find(s => s.id === b.id);
+  ok(Math.hypot(sh.wx - 540, sh.wy - 460) > 20, 'it turns with the spinner');
+  // put a ball on it: it rings
+  const r = runParts(tt => { const s2 = newPart(tt, 'spinner', 500, 500); const b2 = newPart(tt, 'bell', 500, 430); b2.r = 20; b2.on = s2.id; newPart(tt, 'ball', 503, 300); newPart(tt, 'drop', 3000, 100).every = 99; }, 1);
+  hits = r.ev.filter(e => e.type === 'hit' && e.mat === 'bell').length;
+  ok(hits > 0, `a ball landing on a mounted bell rings it (${hits})`);
+  // remounting keeps it where it is on screen
+  const p = { type: 'bell', x: 600, y: 500 };
+  remount(p, 'H', () => ({ pivot: [500, 500], theta: Math.PI / 2 }));
+  ok(Math.abs(p.x - 500) < 1 && Math.abs(p.y - 400) < 1 && p.on === 'H', `mounting on a host turned 90° stores it in the host's frame (${p.x}, ${p.y})`);
+  remount(p, null, () => ({ pivot: [500, 500], theta: Math.PI / 2 }));
+  ok(Math.abs(p.x - 600) < 1 && Math.abs(p.y - 500) < 1 && !p.on, 'and back on the frame it is where it was');
+}
+
+// ---- 26. older saved machines: a bell lever is split into a lever and a bell
+{
+  const sf = fromLayout(makeLayout());
+  const old = { v: 1, name: 'old', origin: 'blank', parts: [] };
+  // rebuild an old-style bell part from the original layout
+  const raw = makeLayout().rotors.find(r => r.id === 'LBB');
+  old.parts.push({ id: 'B1', type: 'bell', rotor: JSON.parse(JSON.stringify(raw)) });
+  const s = deserialize(JSON.stringify(old));
+  const types = s.parts.map(p => p.type).sort().join(',');
+  ok(types === 'bell,lever', `an old bell part opens as a lever and a bell (${types})`);
+  const lv = s.parts.find(p => p.type === 'lever');
+  ok(leverCheck(lv, s).tone === 'ok', `and the lever still strikes it: "${leverCheck(lv, s).text}"`);
+  void sf;
+}
+
+// ---- 27. flippers and bumpers
+{
+  // a key flipper: the key goes down as a ball lands on it; a stronger coil throws it higher
+  const flick = str => {
+    let top = 1e9, pressed = -1, k = 0, upIn = null;
+    const r = runParts(t => { const f = newPart(t, 'flipper', 500, 600); f.strength = str; newPart(t, 'ball', 545, 500); newPart(t, 'drop', 3000, 100).every = 99; }, 1.6, 0, 3, w => {
+      k++;
+      const b = w.balls.find(o => o.part === 'BL1'), R = w.rotors[0];
+      if (pressed < 0 && R.touchN === w.stepN) { pressed = k; w.press('left', true); }
+      if (pressed > 0 && k === pressed + 180) w.press('left', false);
+      if (pressed > 0 && b && b.x < 2000) { top = Math.min(top, b.y); if (upIn == null && R.theta < -0.4) upIn = (k - pressed) * DT; }
+    });
+    return { rise: 600 - top, upIn, flips: r.ev.filter(e => e.type === 'flip').length, nan: r.nan };
+  };
+  const weak = flick(0.4), strong = flick(1.2);
+  ok(strong.rise > weak.rise + 150 && strong.rise > 300, `a key flipper bats the ball: ${weak.rise.toFixed(0)} px at 0.4×, ${strong.rise.toFixed(0)} px at 1.2×`);
+  ok(strong.upIn < 0.06 && strong.flips === 2, `it snaps up in ${(strong.upIn * 1000).toFixed(0)} ms and falls back when the key comes up`);
+  // fired by the ball landing on it
+  let top = 1e9;
+  const r = runParts(t => { const f = newPart(t, 'flipper', 500, 600); f.mode = 'ball'; newPart(t, 'ball', 540, 400); newPart(t, 'drop', 3000, 100).every = 99; }, 1.5, 0, 3, w => {
+    const b = w.balls.find(o => o.part === 'BL1'); if (b && w.time > 0.25 && b.x < 2000) top = Math.min(top, b.y);
+  });
+  ok(r.ev.some(e => e.type === 'flip' && e.up) && 600 - top > 120, `a ball landing on a self-firing flipper is thrown back up ${(600 - top).toFixed(0)} px`);
+  // a timer flipper with nothing on it goes up and comes back down on its own
+  let lo = 9, hi = -9;
+  runParts(t => { const f = newPart(t, 'flipper', 500, 600); f.mode = 'timer'; f.every = 1; newPart(t, 'drop', 3000, 100).every = 99; }, 2.5, 0, 3, w => { const R = w.rotors[0]; lo = Math.min(lo, R.theta); hi = Math.max(hi, R.theta); });
+  ok(lo < -0.4 && hi > 0.4, `a timer flipper flips and falls back (${(lo * 180 / Math.PI).toFixed(0)}° to ${(hi * 180 / Math.PI).toFixed(0)}°)`);
+  // a right flipper is the mirror image
+  const t2 = { v: 1, parts: [] }, fr = newPart(t2, 'flipper', 500, 600); flipPart(fr);
+  const d = compile(t2).rotors[0];
+  ok(fr.side === 'right' && d.flip.dir === 1 && d.vis.flipper.tip[0] < 500, 'flipped, it becomes a right flipper on the / key');
+  // bumpers: the ball leaves faster with kick than without
+  const bump = kick => {
+    let vin = 0, vout = 0, ph = 0;
+    runParts(t => { const b = newPart(t, 'bumper', 500, 600); b.kick = kick; newPart(t, 'ball', 512, 400); newPart(t, 'drop', 3000, 100).every = 99; }, 0.8, 0, 3, w => {
+      const b = w.balls.find(o => o.part === 'BL1'); if (!b) return;
+      const dd = Math.hypot(b.x - 500, b.y - 600), v = Math.hypot(b.vx, b.vy);
+      if (ph === 0 && dd < 41) { vin = v; ph = 1; } else if (ph === 1 && dd > 45) { vout = v; ph = 2; }
+    });
+    return { vin, vout };
+  };
+  const plain = bump(0), kicked = bump(600);
+  ok(plain.vout < plain.vin && kicked.vout > plain.vout + 400, `a bumper's kick throws the ball off harder (${plain.vout.toFixed(0)} px/s plain, ${kicked.vout.toFixed(0)} with kick, from ${plain.vin.toFixed(0)})`);
+  // the band bumper gives, and snaps back harder with kick
+  const band = kick => {
+    let vout = 0, ph = 0, deep = 0;
+    runParts(t => { const b = newPart(t, 'band', 500, 600); b.pts = [[440, 600], [560, 600]]; b.kick = kick; newPart(t, 'ball', 500, 400); newPart(t, 'drop', 3000, 100).every = 99; }, 0.8, 0, 3, w => {
+      const b = w.balls.find(o => o.part === 'BL1'); if (!b) return;
+      deep = Math.max(deep, b.y - 583.5);
+      if (ph === 0 && b.y > 583) ph = 1; else if (ph === 1 && b.vy < 0 && b.y < 560) { vout = -b.vy; ph = 2; }
+    });
+    return { vout, deep };
+  };
+  const b0 = band(0), b1 = band(260);
+  ok(b0.deep > 8 && b1.vout > b0.vout + 200, `a band bumper gives ${b0.deep.toFixed(0)} px and snaps back harder with kick (${b0.vout.toFixed(0)} → ${b1.vout.toFixed(0)} px/s)`);
+  ok(weak.nan + strong.nan + r.nan === 0, 'no lost numbers');
+}
+
+// ---- 28. glue: parts riding on other moving parts
+{
+  const D = Math.PI / 180;
+  const raw = rotors => ({ rails: [], rotors, helices: [], funnels: [], solids: [], spawns: [], balls: [], bounds: { x0: -2000, y0: -2000, x1: 2000, y1: 2000 }, deco: {} });
+  const rod = (id, px, py, mx, my, m, extra = {}) => ({ id, pivot: [px, py], masses: [{ x: mx, y: my, m }], shapes: [], damp: 0, ...extra });
+  // the physics itself: a double pendulum keeps its energy
+  {
+    const w = new World(raw([rod('A', 0, 0, 100, 0, 1), rod('B', 100, 0, 200, 0, 1, { host: 'A' })]));
+    const E = () => { let e = 0; for (const r of w.rotors) for (const m of r.def.masses) { const p = r.world(m.x, m.y, [0, 0]), v = r.rig.vel(r, p[0], p[1], [0, 0]); e += 0.5 * m.m * (v[0] ** 2 + v[1] ** 2) - m.m * G * p[1]; } return e; };
+    const e0 = E(); let worst = 0;
+    for (let k = 0; k < 3 / DT; k++) { w.step(DT); w.events.length = 0; worst = Math.max(worst, Math.abs(E() - e0)); }
+    ok(w.rigs.length === 1 && worst / (2 * G * 200) < 0.002, `a double pendulum keeps its energy (drift ${(100 * worst / (2 * G * 200)).toFixed(3)}% of its drop over 3 s)`);
+  }
+  // stuck on, two bodies move as one with both their weights
+  {
+    const a = new World(raw([rod('A', 0, 0, 100, 0, 1), rod('B', 100, 0, 160, 40, 0.5, { host: 'A', joint: 'weld' })]));
+    const fine = new World(raw([{ id: 'A', pivot: [0, 0], masses: [{ x: 100, y: 0, m: 1 }, { x: 160, y: 40, m: 0.5 }], shapes: [], damp: 0 }]));
+    for (let k = 0; k < 1 / DT; k++) { a.step(DT); for (let j = 0; j < 8; j++) fine.step(DT / 8); }
+    ok(Math.abs(a.rotors[0].theta - fine.rotors[0].theta) < 0.002 && Math.abs(a.rotors[1].theta - a.rotors[0].theta) < 1e-9,
+      `a stuck part swings as one body with its host (${a.rotors[0].theta.toFixed(4)} vs ${fine.rotors[0].theta.toFixed(4)} rad)`);
+  }
+  // a balanced wheel on a free pin keeps its spin however its host swings
+  {
+    const w = new World(raw([rod('P', 0, 0, 150, 0, 1), { id: 'W', pivot: [150, 0], masses: [{ x: 150, y: 0, m: 0.6, I: 960 }], shapes: [], damp: 0, host: 'P' }]));
+    w.rotors[1].spin(10);
+    let lo = 1e9, hi = -1e9;
+    for (let k = 0; k < 2 / DT; k++) { w.step(DT); lo = Math.min(lo, w.rotors[1].omega); hi = Math.max(hi, w.rotors[1].omega); }
+    ok(hi - lo < 1e-6 && Math.abs(w.rotors[0].theta) > 0.3, 'a balanced wheel on a free pin keeps its spin while its host swings');
+  }
+  // a ball's knock on a glued part: angular momentum about the frame pivot is kept
+  {
+    const bar = { id: 'B', pivot: [100, 0], masses: [{ x: 100, y: 40, m: 0.5 }], shapes: [{ type: 'seg', a: [100, -60], b: [100, 60], r: 2.5 }], damp: 0, host: 'A' };
+    const w = new World(raw([rod('A', 0, 60, 100, 0, 1), bar]));   // the host arm slopes, so the pin's push turns it
+    const g = w.rigs[0]; g.qd[0] = 1.5; g.qd[1] = -2; g.kin(false);
+    const b = { x: 100 + 2.5 + BALL_R, y: -30, vx: -400, vy: 50, w: 0 };
+    const Lm = () => { let L = b.x * b.vy - (b.y - 60) * b.vx; for (const r of w.rotors) for (const m of r.def.masses) { const p = r.world(m.x, m.y, [0, 0]), v = r.rig.vel(r, p[0], p[1], [0, 0]); L += m.m * (p[0] * v[1] - (p[1] - 60) * v[0]); } return L; };
+    const L0 = Lm(), w0 = w.rotors[0].omega;
+    w.resolve(b, 102.5, -30, 1, 0, 0, { e: 0.6, mu: 0 }, w.rotors[1]);
+    ok(Math.abs(Lm() - L0) < 1e-6 * Math.abs(L0) && b.vx > -250 && Math.abs(w.rotors[0].omega - w0) > 0.05, `a ball knocking a glued part keeps the angular momentum and moves the host too (${L0.toFixed(2)} → ${Lm().toFixed(2)}; ball -400 → ${b.vx.toFixed(0)} px/s; host ${w0.toFixed(2)} → ${w.rotors[0].omega.toFixed(2)} rad/s)`);
+  }
+  // in a machine: a spinner pinned on the end of a seesaw
+  const ss = t => { const p = newPart(t, 'seesaw', 500, 500); p.start = 'right'; return p; };
+  const alone = runParts(t => { ss(t); newPart(t, 'drop', 3000, 100).every = 99; }, 1.5);
+  let rel = 0;
+  const pinned = runParts(t => { const sp = newPart(t, 'spinner', 410, 490); sp.on = 'SS1'; ss(t); newPart(t, 'drop', 3000, 100).every = 99; }, 1.5, 0, 3, w => {
+    if (w.time < DT * 1.5) w.rotorById.SN1.spin(8);
+    rel = w.rotorById.SN1.omega - w.rotorById.SS1.omega;
+  });
+  const S = pinned.w.rotorById.SS1, N = pinned.w.rotorById.SN1;
+  ok(pinned.w.rigs.length === 1 && N.parent === S && N.pinned, 'a spinner glued to a seesaw is pinned to it, even listed before it');
+  ok(alone.w.rotors[0].theta > 0.2 && S.theta < -0.2, `its weight tips the seesaw the other way (${(alone.w.rotors[0].theta / D).toFixed(0)}° alone, ${(S.theta / D).toFixed(0)}° with it)`);
+  const tip = S.world(400, 500, [0, 0]);
+  ok(Math.hypot(N.px - 410 - (tip[0] - 400), N.py - (tip[1] - 10) + (tip[1] - 500) * 0) < 30 && Math.abs(rel) > 1, `it rides the seesaw's end and still turns on its own pin (${rel.toFixed(1)} rad/s)`);
+  // stuck instead: it cannot turn on the seesaw
+  let drift = 0;
+  runParts(t => { const sp = newPart(t, 'spinner', 410, 490); sp.on = 'SS1'; sp.glue = 'weld'; ss(t); newPart(t, 'ball', 412, 380); newPart(t, 'drop', 3000, 100).every = 99; }, 1.5, 0, 3, w => {
+    const a = w.rotorById.SN1, h = w.rotorById.SS1; drift = Math.max(drift, Math.abs(a.theta - h.theta - (a.qw || 0)));
+  });
+  ok(drift < 1e-9, 'stuck on, a ball landing on it cannot turn it on the seesaw');
+  // a ball knocking a part pinned to a free wheel swings the wheel
+  let hostSpin = 0;
+  const knock = runParts(t => {
+    const h = newPart(t, 'spinner', 500, 400); h.click = false; h.damp = 0.05;
+    const c = newPart(t, 'spinner', 549.5, 449.5); c.on = h.id; c.R = 40;
+    newPart(t, 'ball', 560, 250); newPart(t, 'drop', 3000, 100).every = 99;
+  }, 1.2, 0, 3, w => { const h = w.rotors[0]; if (w.time > 0.15) hostSpin = Math.max(hostSpin, Math.abs(h.omega)); });
+  ok(knock.ev.some(e => e.type === 'hit') && hostSpin > 0.3 && knock.nan === 0, `a ball hitting a part pinned to a wheel swings the wheel (${hostSpin.toFixed(2)} rad/s)`);
+  // gluing keeps the pin where it is on screen, and so does letting go
+  {
+    const t = { v: 1, name: 't', origin: 'blank', parts: [], balls: 0, minBalls: 0 };
+    ss(t); const sp = newPart(t, 'spinner', 410, 470); newPart(t, 'drop', 3000, 100).every = 99;
+    let w = new World(compile(t)); for (let k = 0; k < 600; k++) w.step(DT);
+    const frameOf = id => { const r = w.rotorById[id]; return { pivot: r.def.pivot, at: [r.px, r.py], theta: r.theta }; };
+    const before = [w.rotorById.SN1.px, w.rotorById.SN1.py];
+    remount(sp, 'SS1', frameOf);
+    const old = w; w = new World(compile(t));
+    for (const r of w.rotors) { const o = old.rotorById[r.id]; if (o) { r.theta = o.theta; r.omega = o.omega; r.transform(); } }
+    for (const g of w.rigs) g.sync(old);
+    const now = [w.rotorById.SN1.px, w.rotorById.SN1.py];
+    ok(sp.on === 'SS1' && Math.hypot(now[0] - before[0], now[1] - before[1]) < 0.3, `glued on, its pin stays where it was (moved ${Math.hypot(now[0] - before[0], now[1] - before[1]).toFixed(2)} px)`);
+    remount(sp, null, id => { const r = w.rotorById[id]; return { pivot: r.def.pivot, at: [r.px, r.py], theta: r.theta }; });
+    const back = new World(compile(t)).rotorById.SN1;
+    ok(!sp.on && !sp.glue && Math.hypot(back.px - now[0], back.py - now[1]) < 0.3, 'let go, it stays put on the frame');
+    // copied and round-tripped, the glue survives
+    const t2 = deserialize(JSON.stringify({ ...t, parts: t.parts.map(p => p.id === 'SN1' ? { ...p, on: 'SS1', glue: 'weld' } : p) }));
+    const c2 = compile(t2);
+    ok(c2.rotors.find(r => r.id === 'SN1').host === 'SS1' && c2.rotors.find(r => r.id === 'SN1').joint === 'weld', 'saved and loaded, a glued part stays glued');
+  }
+  // a loop of parts glued to each other falls back to the frame instead of hanging
+  {
+    const t = { v: 1, name: 't', origin: 'blank', parts: [], balls: 0, minBalls: 0 };
+    const a = newPart(t, 'spinner', 300, 300), b = newPart(t, 'spinner', 380, 300); a.on = b.id; b.on = a.id; newPart(t, 'drop', 3000, 100).every = 99;
+    let good = true; try { const w = new World(compile(t)); for (let k = 0; k < 300; k++) w.step(DT); good = w.rotors.every(r => Number.isFinite(r.theta)); } catch (e) { good = false; console.log(e); }
+    ok(good, 'two parts glued to each other in a loop still compile and run');
+  }
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nPASS');

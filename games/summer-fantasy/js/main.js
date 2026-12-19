@@ -45,6 +45,7 @@ function makeRenderer() {
     else app.renderer.world = app.world;
   } else if (app.renderer instanceof StudioRenderer) app.renderer.setWorld(app.world, app.layout);
   else app.renderer = new StudioRenderer(app.world, app.layout, app.palette);
+  app.renderer.showBounds = !!app.bounds;
 }
 
 // a fresh machine: new world, balls, a short run-in so it opens mid-performance
@@ -63,6 +64,7 @@ function load(scene, { balls, warm } = {}) {
   document.title = `${scene.name || 'My machine'} — Daddy Waggles`;
   syncCount(); syncWarn(); syncMenu();
   target = fitView();
+  if (w.flippers.some(r => r.def.flip.mode === 'keys')) toast('Z and / work the flippers, or tap them');
 }
 
 // the machine changed under the balls: rebuild, carrying every ball across
@@ -119,6 +121,8 @@ function transfer(old, w) {
   // a ball part added just now
   for (const d of defs.values()) if (!seen.has(d.id)) { const n = w.addPlaced(d); n.id = Math.max(0, ...w.balls.map(o => o.id)) + 1; }
   for (const r of w.rotors) { const o = old.rotorById[r.id]; if (o) { r.theta = o.theta; r.omega = o.omega; r.transform(); } }
+  // glued parts carry over joint by joint; one just glued on starts as built
+  for (const g of w.rigs) g.sync(old);
   if (w.lift && old.lift) { w.lift.offset = old.lift.offset % w.lift.Lc; w.lift.update(0); }
   for (const s of w.spawns) { const o = old.spawns.find(x => x.id === s.id); if (o) s.t = o.t; }
   w.time = old.time; w._acc = old._acc;
@@ -230,7 +234,25 @@ app.closeSheets = () => {
   if (editor.sel && app.mode === 'build') $('selbar').hidden = false;
 };
 app.preview = p => {
-  if (!p || !p.rotor || !p.rotor.sound) return;
+  if (!p) return;
+  // a standalone instrument: play it where it is
+  const tap = { bell: 'bell', chime: 'chime', drum: 'drum', string: 'string', wood: 'wood' }[p.type];
+  if (tap) {
+    const D = app.layout.deco, find = (list, key = 'id') => (list || []).find(g => g[key] === p.id);
+    let at = null;
+    if (p.type === 'bell') { const g = find(D.bells); at = g ? { x: g.c[0], y: g.c[1], note: g.note } : null; }
+    else if (p.type === 'chime') { const g = find(D.chimes); at = g ? { x: (g.x0 + g.x1) / 2, y: g.y0 + 30, note: g.note } : null; }
+    else if (p.type === 'drum') { const g = find(D.drums); at = g ? { x: g.x, y: g.y, snd: { hz: g.hz, snare: g.snare, size: g.w } } : null; }
+    else if (p.type === 'string') { const g = find(D.strings); at = g ? { x: (g.a[0] + g.b[0]) / 2, y: (g.a[1] + g.b[1]) / 2, note: g.note, snd: { color: g.color } } : null; }
+    else if (p.type === 'wood') { const g = find(D.woods); at = g ? { x: g.pts[0][0], y: g.pts[0][1], snd: { tone: p.tone } } : null; }
+    if (!at) at = { x: p.x || 0, y: p.y || 0, note: p.note };
+    sound.unlock();
+    const inst = { what: tap, id: p.id, note: p.note, ...at };
+    sound.tap(inst); app.renderer.event && app.renderer.event({ type: 'tap', ...inst });
+    return;
+  }
+  if (p.type === 'cymbal') { sound.unlock(); const inst = { what: 'cymbal', id: p.id, x: p.x, y: p.y, snd: { kind: p.kind, size: p.w } }; sound.tap(inst); app.renderer.event && app.renderer.event({ type: 'tap', ...inst }); return; }
+  if (!p.rotor || !p.rotor.sound) return;
   sound.unlock();
   const d = rotorAt(p), n = d.sound.note;
   if (d.sound.kind === 'bell' && d.bell) { sound.tap({ what: 'bell', note: n, id: p.id + ':try', x: d.bell.c[0], y: d.bell.c[1] }); app.renderer.event && app.renderer.event({ type: 'tap', what: 'bell', note: n, id: p.id, x: d.bell.c[0], y: d.bell.c[1] }); }
@@ -275,6 +297,7 @@ canvas.addEventListener('pointerdown', e => {
   if (pointers.size === 1) {
     const [wx, wy] = toWorld(e.clientX, e.clientY);
     if (app.mode === 'build' && editor.down(wx, wy, e.clientX, e.clientY, e.pointerType === 'touch', e.shiftKey)) { gesture = { kind: 'edit' }; return; }
+    if (app.mode === 'play') { const f = flipperAt(wx, wy); if (f) { app.world.fire(f, 0.25); gesture = { kind: 'flip' }; return; } }
     gesture = { kind: 'press', x0: e.clientX, y0: e.clientY, t0: performance.now(), ball: app.mode === 'play' ? ballAt(wx, wy) : null, cx: view.cx, cy: view.cy };
   } else if (pointers.size === 2) {
     release(); editor.cancel();
@@ -331,6 +354,17 @@ canvas.addEventListener('wheel', e => {
 }, { passive: false });
 canvas.addEventListener('dblclick', e => { e.preventDefault(); if (app.mode === 'play') zoomAt(e.clientX, e.clientY, 2); });
 
+// the flipper under a world point, if any
+function flipperAt(x, y) {
+  for (const r of app.world.flippers) {
+    const f = r.def.vis.flipper, a = r.world(f.a[0], f.a[1], [0, 0]), b = r.world(f.tip[0], f.tip[1], [0, 0]);
+    const ex = b[0] - a[0], ey = b[1] - a[1], L2 = ex * ex + ey * ey || 1;
+    let t = ((x - a[0]) * ex + (y - a[1]) * ey) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    if (Math.hypot(x - a[0] - ex * t, y - a[1] - ey * t) < 22) return r;
+  }
+  return null;
+}
+
 function tap(g) {
   if (app.mode === 'build') { editor.select(null); return; }
   const [wx, wy] = toWorld(g.x0, g.y0);
@@ -344,7 +378,7 @@ function tap(g) {
   // spin a spinner
   for (const r of app.world.rotors) {
     if (r.def.kind !== 'body' || r.def.min != null) continue;
-    if (Math.hypot(wx - r.px, wy - r.py) < (r.def.reach || 60) - 30) { r.omega += (wx < r.px ? 1 : -1) * 4; return; }
+    if (Math.hypot(wx - r.px, wy - r.py) < (r.def.reach || 60) - 30) { r.spin((wx < r.px ? 1 : -1) * 4); return; }
   }
   // give a pendulum a shove
   for (const r of app.world.rotors) {
@@ -435,6 +469,18 @@ const fs = document.documentElement.requestFullscreen ? $('full') : null;
 if (fs) fs.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
 else $('full').hidden = true;
 
+// ---- flippers: Z and / (and the Shift keys while playing) hold them up
+const flipSide = e => (e.key === 'z' || e.key === 'Z' ? 'left' : e.key === '/' || e.key === '?' ? 'right'
+  : app.mode === 'play' && e.code === 'ShiftLeft' ? 'left' : app.mode === 'play' && e.code === 'ShiftRight' ? 'right' : null);
+addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('input,textarea,select')) return;
+  if (e.ctrlKey || e.metaKey || e.repeat) return;
+  const side = flipSide(e);
+  if (side && app.world && app.world.flippers.length) { e.preventDefault(); sound.unlock(); app.world.press(side, true); }
+}, true);
+addEventListener('keyup', e => { const side = flipSide(e); if (side && app.world) app.world.press(side, false); });
+addEventListener('blur', () => { if (app.world) { app.world.press('left', false); app.world.press('right', false); } });
+
 addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('input,textarea,select')) return;
   if (e.ctrlKey || e.metaKey) return;
@@ -444,6 +490,7 @@ addEventListener('keydown', e => {
   else if (e.key === '0') { app.follow = null; target = fitView(); }
   else if (e.key === 'b' || e.key === 'B') setMode(app.mode === 'play' ? 'build' : 'play');
   else if ((e.key === 'p' || e.key === 'P') && app.mode === 'build') $('phys').click();
+  else if (e.key === 'o' || e.key === 'O') $('bounds').click();
   else if (e.key === '+' || e.key === '=') zoomAt(view.W / 2, view.H / 2, 1.25);
   else if (e.key === '-') zoomAt(view.W / 2, view.H / 2, 0.8);
   else if (e.key === 'Escape' && app.mode === 'play') app.closeSheets();
@@ -503,6 +550,14 @@ function setPhysics(v) {
 }
 for (const b of document.querySelectorAll('#m-phys button')) b.onclick = () => setPhysics(b.dataset.v);
 $('phys').onclick = () => setPhysics(isReal(app.scene) ? 'tuned' : 'real');
+// every part's physical shape, drawn in red
+function setBounds(on) {
+  app.bounds = on; store.set('sf.bounds', on ? '1' : '0');
+  if (app.renderer) app.renderer.showBounds = on;
+  $('bounds').setAttribute('aria-pressed', String(on));
+}
+$('bounds').onclick = () => { setBounds(!app.bounds); toast(app.bounds ? 'Showing what every part is made of, physically' : 'Bounds hidden'); };
+setBounds(store.get('sf.bounds') === '1');
 $('m-name').onchange = e => {
   app.scene.name = e.target.value.trim().slice(0, 48) || 'My machine';
   $('name').textContent = app.scene.name; document.title = `${app.scene.name} — Daddy Waggles`;
@@ -595,6 +650,7 @@ function frame(now) {
     snap: build ? editor.snap : null,
     draft: build ? editor.draft : null,
     box: build ? editor.box : null,
+    glue: build ? editor.glueAim : null,
     overlay: refImg && refImg.complete ? c => { c.globalAlpha = refAlpha; c.drawImage(refImg, 0, 0, 1737, 1158); c.globalAlpha = 1; } : null,
   });
 

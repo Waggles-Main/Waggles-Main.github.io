@@ -192,7 +192,8 @@ export class Renderer {
       const a = this.prongAmp[e.funnel]; if (a) a[e.prong] = Math.max(a[e.prong], 1.5 + 5 * s);
     } else if (e.type === 'hit') {
       if (e.mat === 'bell' || e.mat === 'chime') {
-        const key = e.mat === 'chime' ? 'chime' : e.id === 'LBT' ? 'bell0' : e.id === 'LBB' ? 'bell1' : null;
+        const bi = this.layout.deco.bells.findIndex(b => b.id === e.id);
+        const key = e.mat === 'chime' ? 'chime' : bi >= 0 ? 'bell' + bi : e.id === 'LBT' ? 'bell0' : e.id === 'LBB' ? 'bell1' : null;
         if (key) this.shake[key] = Math.max(this.shake[key] || 0, s);
       }
       if (e.mat === 'wood') this.shake.wood = Math.max(this.shake.wood, s);
@@ -207,7 +208,7 @@ export class Renderer {
   instrumentAt(x, y) {
     const d = this.layout.deco;
     for (let k = 0; k < d.bells.length; k++) {
-      const b = d.bells[k]; if (Math.hypot(x - b.c[0], y - b.c[1]) < b.r + 8) return { what: 'bell' + k, x: b.c[0], y: b.c[1] };
+      const b = d.bells[k]; if (Math.hypot(x - b.c[0], y - b.c[1]) < b.r + 8) return { what: 'bell' + k, note: b.note, id: b.id, x: b.c[0], y: b.c[1] };
     }
     const c = d.chime; if (x > c.x0 - 10 && x < c.x1 + 10 && y > c.y0 && y < c.y1) return { what: 'chime', x, y };
     const w = d.wood; if (pointInPoly(x, y, w)) return { what: 'wood', x, y };

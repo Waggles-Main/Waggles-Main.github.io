@@ -197,7 +197,10 @@ export class Rotor {
     this.def = def;
     this.id = def.id;
     const [px, py] = def.pivot;
-    this.px = px; this.py = py;
+    this.px = px; this.py = py;       // where its pivot is now
+    this.p0x = px; this.p0y = py;     // and where it was built
+    // glued to another moving part: set up by the World as a rig
+    this.rig = null; this.parent = null; this.k = -1; this.vpx = 0; this.vpy = 0;
     let M = 0, cx = 0, cy = 0, I = def.Iextra || 0;
     for (const m of def.masses) {
       M += m.m; cx += m.m * (m.x - px); cy += m.m * (m.y - py);
@@ -213,7 +216,11 @@ export class Rotor {
       if (s.type === 'seg') return { ...s, ax: s.a[0] - px, ay: s.a[1] - py, bx: s.b[0] - px, by: s.b[1] - py, wax: 0, way: 0, wbx: 0, wby: 0 };
       return { ...s, lx: s.c[0] - px, ly: s.c[1] - py, wx: 0, wy: 0 };
     });
+    // heads that knock on instruments: the striker of a lever, a hammer
+    this.strikers = (def.strikers || []).map(k => ({ lx: k.c[0] - px, ly: k.c[1] - py, r: k.r, wx: 0, wy: 0 }));
     this.limitHit = null; // {side, speed}
+    this.limitEv = null;  // the limit knock of this step, if any
+    this.firing = false; this.fireT = 0; this.cool = 0; this.onFor = 0; this.timer = def.flip ? def.flip.every || 0 : 0; this.touchN = -99;
     this.load = 0;
     this.clicks = def.clicks || 0;   // a ratchet: this many clicks a turn
     this.lastClick = this.clicks ? Math.floor(this.theta * this.clicks / (2 * Math.PI)) : 0;
@@ -229,11 +236,14 @@ export class Rotor {
         sh.wx = this.px + sh.lx * c - sh.ly * s; sh.wy = this.py + sh.lx * s + sh.ly * c;
       }
     }
+    for (const k of this.strikers) { k.wx = this.px + k.lx * c - k.ly * s; k.wy = this.py + k.lx * s + k.ly * c; }
   }
-  // world position of a point given at theta = 0
+  // a nudge from outside: a tap, a gate knocked open
+  spin(dw) { if (this.rig) this.rig.spin(this, dw); else this.omega += dw; }
+  // world position of a point given as built (at theta = 0)
   world(x, y, out) {
     const c = Math.cos(this.theta), s = Math.sin(this.theta);
-    const lx = x - this.px, ly = y - this.py;
+    const lx = x - this.p0x, ly = y - this.p0y;
     out[0] = this.px + lx * c - ly * s; out[1] = this.py + lx * s + ly * c;
     return out;
   }
@@ -242,23 +252,25 @@ export class Rotor {
     const comx = this.cx * c - this.cy * s;
     let tau = this.M * G * comx - this.damp * this.I * this.omega;
     if (this.def.spring) tau -= this.def.spring * (this.theta - (this.def.springRest || 0));
+    // a flipper's coil drives it up for as long as it is fired
+    if (this.firing) tau += this.def.flip.dir * this.def.flip.torque;
     this.omega += (tau / this.I) * dt;
     this.theta += this.omega * dt;
     // a body resting on a stop touches it again every step: only the first
     // touch after it was away is a knock
     const was = this.lim;
-    this.lim = null;
+    this.lim = null; this.limitEv = null;
     if (this.theta < this.min) {
       this.theta = this.min; this.lim = 'min';
       if (this.omega < 0) {
-        if (-this.omega > 0.25 && was !== 'min') events.push({ type: 'limit', rotor: this, side: 'min', speed: -this.omega });
+        if (-this.omega > 0.25 && was !== 'min') events.push(this.limitEv = { type: 'limit', rotor: this, side: 'min', speed: -this.omega });
         this.omega = -this.omega * this.eMin;
         if (Math.abs(this.omega) < 0.05) this.omega = 0;
       }
     } else if (this.theta > this.max) {
       this.theta = this.max; this.lim = 'max';
       if (this.omega > 0) {
-        if (this.omega > 0.25 && was !== 'max') events.push({ type: 'limit', rotor: this, side: 'max', speed: this.omega });
+        if (this.omega > 0.25 && was !== 'max') events.push(this.limitEv = { type: 'limit', rotor: this, side: 'max', speed: this.omega });
         this.omega = -this.omega * this.eMax;
         if (Math.abs(this.omega) < 0.05) this.omega = 0;
       }
@@ -268,6 +280,210 @@ export class Rotor {
       if (k !== this.lastClick) { this.lastClick = k; events.push({ type: 'click', id: this.id, x: this.px, y: this.py, speed: Math.abs(this.omega) }); }
     }
     this.transform();
+  }
+}
+
+// ---------------------------------------------------------------- rigs
+
+// Parts glued together. A part pinned to another turns on a pin that rides on
+// its host; a part stuck to one turns as one body with it. The whole tree is
+// one system: each pin's angle (relative to its host) is a coordinate, and the
+// equations of motion are solved together through a mass matrix, the way a
+// double pendulum is. So a spinner on a seesaw weighs the seesaw down, the
+// seesaw swinging throws the spinner around, and a ball hitting the spinner
+// moves the seesaw too.
+export class Rig {
+  constructor(bodies) {
+    this.bodies = bodies;                 // root first, every host before what rides on it
+    this.dofs = bodies.filter(r => !r.parent || r.pinned);
+    const n = this.n = this.dofs.length;
+    this.dofs.forEach((r, i) => { r.k = i; });
+    for (const r of bodies) {
+      r.rig = this;
+      r.qw = r.def.theta0 || 0;           // a stuck part's fixed angle on its host
+      // the pins between it and the frame, root first
+      r.chain = [];
+      for (let o = r; o; o = o.parent) if (o.k >= 0) r.chain.unshift(o);
+    }
+    this.q = new Float64Array(n); this.qd = new Float64Array(n);
+    for (const r of this.dofs) this.q[r.k] = r.def.theta0 || 0;
+    this.M = new Float64Array(n * n); this.Mi = new Float64Array(n * n);
+    this.f = new Float64Array(n); this.J = new Float64Array(n); this.dq = new Float64Array(n);
+    this._t = [0, 0];
+    this.kin();
+    this.mass();
+  }
+
+  // where everything is and how fast it moves, from the joint angles
+  kin(posToo = true) {
+    const q = this.q, qd = this.qd;
+    for (const r of this.bodies) {
+      const p = r.parent;
+      if (!p) { if (posToo) r.theta = q[r.k]; r.omega = qd[r.k]; r.vpx = 0; r.vpy = 0; continue; }
+      if (posToo) {
+        r.theta = p.theta + (r.k >= 0 ? q[r.k] : r.qw);
+        p.world(r.p0x, r.p0y, this._t); r.px = this._t[0]; r.py = this._t[1];
+      }
+      r.omega = p.omega + (r.k >= 0 ? qd[r.k] : 0);
+      // the pin moves with its host
+      r.vpx = p.vpx - p.omega * (r.py - p.py); r.vpy = p.vpy + p.omega * (r.px - p.px);
+      if (posToo) r.transform();
+    }
+    if (posToo) this.bodies[0].transform();
+  }
+
+  // the mass matrix and the forces on each joint: gravity, and the pull of
+  // everything swinging round (each body's centre of mass, summed per joint)
+  mass() {
+    const n = this.n, M = this.M, f = this.f;
+    M.fill(0); f.fill(0);
+    for (const r of this.bodies) {
+      const p = r.parent;
+      // the pivot's own acceleration from the turning of what carries it
+      if (!p) { r.bax = 0; r.bay = 0; }
+      else { const w = p.omega * p.omega; r.bax = p.bax - w * (r.px - p.px); r.bay = p.bay - w * (r.py - p.py); }
+      const c = Math.cos(r.theta), s = Math.sin(r.theta);
+      const Cx = r.px + r.cx * c - r.cy * s, Cy = r.py + r.cx * s + r.cy * c;
+      const Ic = Math.max(1e-6, r.I - r.M * (r.cx * r.cx + r.cy * r.cy));
+      const w2 = r.omega * r.omega, ch = r.chain;
+      for (let a = 0; a < ch.length; a++) {
+        const j = ch[a], ux = Cx - j.px, uy = Cy - j.py;
+        f[j.k] += r.M * G * ux
+          - r.M * (ux * r.bay - uy * r.bax)
+          + w2 * r.M * (ux * (j.py - r.py) - uy * (j.px - r.px));
+        for (let b = a; b < ch.length; b++) {
+          const o = ch[b], m = r.M * (ux * (Cx - o.px) + uy * (Cy - o.py)) + Ic;
+          M[j.k * n + o.k] += m; if (b !== a) M[o.k * n + j.k] += m;
+        }
+      }
+    }
+    // each pin's own friction, spring and coil
+    for (const r of this.dofs) {
+      const k = r.k, d = r.def;
+      f[k] -= r.damp * r.I * this.qd[k];
+      if (d.spring) f[k] -= d.spring * (this.q[k] - (d.springRest || 0));
+      if (r.firing) f[k] += d.flip.dir * d.flip.torque;
+      M[k * n + k] += 1e-6;
+    }
+    invert(M, this.Mi, n);
+  }
+
+  // the joints' accelerations at the current state, into out
+  accel(out) {
+    const n = this.n, Mi = this.Mi, f = this.f;
+    this.mass();
+    for (let i = 0; i < n; i++) { let a = 0; for (let j = 0; j < n; j++) a += Mi[i * n + j] * f[j]; out[i] = a; }
+  }
+  step(dt, events) {
+    const n = this.n, q = this.q, qd = this.qd;
+    // a midpoint step: the swing of one body on another makes forces that
+    // depend on speed, and a plain step lets the energy creep up
+    const q0 = this.q0 || (this.q0 = new Float64Array(n)), v0 = this.v0 || (this.v0 = new Float64Array(n)), a = this.a || (this.a = new Float64Array(n));
+    q0.set(q); v0.set(qd);
+    this.accel(a);
+    for (let i = 0; i < n; i++) { q[i] = q0[i] + v0[i] * dt / 2; qd[i] = v0[i] + a[i] * dt / 2; }
+    this.kin();
+    this.accel(a);
+    for (let i = 0; i < n; i++) { q[i] = q0[i] + qd[i] * dt; qd[i] = v0[i] + a[i] * dt; }
+    // the stops, each on its own host: a bounce off one is felt by the whole rig
+    for (const r of this.dofs) {
+      const k = r.k, was = r.lim;
+      r.lim = null; r.limitEv = null;
+      let side = null;
+      if (q[k] < r.min) { q[k] = r.min; side = 'min'; } else if (q[k] > r.max) { q[k] = r.max; side = 'max'; }
+      if (!side) continue;
+      r.lim = side;
+      const into = side === 'min' ? -qd[k] : qd[k];
+      if (into <= 0) continue;
+      if (into > 0.25 && was !== side) events.push(r.limitEv = { type: 'limit', rotor: r, side, speed: into });
+      let to = -qd[k] * (side === 'min' ? r.eMin : r.eMax);
+      if (Math.abs(to) < 0.05) to = 0;
+      this.joint(k, to - qd[k]);
+    }
+    for (const r of this.dofs) {
+      if (!r.clicks) continue;
+      const c = Math.floor(q[r.k] * r.clicks / (2 * Math.PI));
+      if (c !== r.lastClick) { r.lastClick = c; events.push({ type: 'click', id: r.id, x: r.px, y: r.py, speed: Math.abs(qd[r.k]) }); }
+    }
+    this.kin();
+  }
+
+  // change one joint's rate by dv, with the rest of the rig taking the reaction
+  joint(k, dv) {
+    const n = this.n, Mi = this.Mi, lam = dv / Mi[k * n + k];
+    for (let i = 0; i < n; i++) this.qd[i] += Mi[i * n + k] * lam;
+  }
+  spin(r, dw) {
+    const o = r.chain[r.chain.length - 1];
+    this.joint(o.k, dw); this.kin(false);
+  }
+
+  // ---- contacts: how a point on one of its bodies moves, how heavy the rig
+  // feels pushed there along a direction, and what a push does
+  vel(r, x, y, out) {
+    out[0] = r.vpx - r.omega * (y - r.py); out[1] = r.vpy + r.omega * (x - r.px);
+    return out;
+  }
+  jac(r, x, y, nx, ny) {
+    const J = this.J; J.fill(0);
+    for (const o of r.chain) J[o.k] = (x - o.px) * ny - (y - o.py) * nx;
+    return J;
+  }
+  // J M^-1 J: the inverse of the mass the push meets
+  invMass(r, x, y, nx, ny) {
+    const n = this.n, J = this.jac(r, x, y, nx, ny), Mi = this.Mi;
+    let k = 0;
+    for (let i = 0; i < n; i++) if (J[i]) for (let j = 0; j < n; j++) k += J[i] * Mi[i * n + j] * J[j];
+    return k;
+  }
+  push(r, x, y, nx, ny, j) {
+    const n = this.n, J = this.jac(r, x, y, nx, ny), Mi = this.Mi;
+    for (let i = 0; i < n; i++) { let a = 0; for (let c = 0; c < n; c++) a += Mi[i * n + c] * J[c]; this.qd[i] += a * j; }
+    this.kin(false);
+  }
+  // move the point s along n with the least motion of the rig
+  shift(r, x, y, nx, ny, s, cap) {
+    const n = this.n, J = this.jac(r, x, y, nx, ny), Mi = this.Mi, dq = this.dq;
+    let k = 0;
+    for (let i = 0; i < n; i++) { let a = 0; for (let c = 0; c < n; c++) a += Mi[i * n + c] * J[c]; dq[i] = a; k += J[i] * a; }
+    if (k < 1e-9) return;
+    for (let i = 0; i < n; i++) { const d = dq[i] * s / k; this.q[i] += d > cap ? cap : d < -cap ? -cap : d; }
+    this.kin();
+  }
+
+  // after a rebuild: carry each joint over from the old world. A part that
+  // has just been glued on, or moved to another host, starts as built.
+  sync(old) {
+    for (const r of this.bodies) {
+      if (r.k < 0) continue;
+      const o = old && old.rotorById[r.id];
+      const same = o && ((o.parent && o.parent.id) || null) === ((r.parent && r.parent.id) || null);
+      if (!r.parent) { if (o) { this.q[r.k] = o.theta; this.qd[r.k] = o.omega; } }
+      else if (same) { this.q[r.k] = o.theta - o.parent.theta; this.qd[r.k] = o.omega - o.parent.omega; }
+    }
+    this.kin(); this.mass();
+  }
+}
+
+// a small dense inverse, Gauss-Jordan with pivoting (a rig has a few joints)
+function invert(A, out, n) {
+  const a = Float64Array.from(A);
+  out.fill(0); for (let i = 0; i < n; i++) out[i * n + i] = 1;
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(a[r * n + c]) > Math.abs(a[p * n + c])) p = r;
+    if (p !== c) for (let j = 0; j < n; j++) {
+      let t = a[c * n + j]; a[c * n + j] = a[p * n + j]; a[p * n + j] = t;
+      t = out[c * n + j]; out[c * n + j] = out[p * n + j]; out[p * n + j] = t;
+    }
+    const d = a[c * n + c] || 1e-12;
+    for (let j = 0; j < n; j++) { a[c * n + j] /= d; out[c * n + j] /= d; }
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const m = a[r * n + c];
+      if (!m) continue;
+      for (let j = 0; j < n; j++) { a[r * n + j] -= m * a[c * n + j]; out[r * n + j] -= m * out[c * n + j]; }
+    }
   }
 }
 
@@ -337,6 +553,59 @@ export class Lift {
 
 const GRID = 32;
 
+// ---- the gap between two shapes, each a segment (a to b) or a circle (b
+// undefined), with radii. Fills g: q on the first, o on the second, n
+// pointing from the second to the first.
+const nearOn = (x, y, ax, ay, bx, by, out) => {
+  const ex = bx - ax, ey = by - ay, L2 = ex * ex + ey * ey || 1;
+  let t = ((x - ax) * ex + (y - ay) * ey) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+  out[0] = ax + ex * t; out[1] = ay + ey * t;
+};
+const _n = [0, 0];
+function crossT(ax, ay, bx, by, cx, cy, dx, dy) {
+  const d = (bx - ax) * (dy - cy) - (by - ay) * (dx - cx);
+  if (!d) return false;
+  const t = ((cx - ax) * (dy - cy) - (cy - ay) * (dx - cx)) / d, u = ((cx - ax) * (by - ay) - (cy - ay) * (bx - ax)) / d;
+  return t > 0 && t < 1 && u > 0 && u < 1;
+}
+export function gapOf(g, ax, ay, bx, by, ra, cx, cy, dx, dy, rc) {
+  const segA = bx !== undefined, segC = dx !== undefined;
+  if (segA && segC && crossT(ax, ay, bx, by, cx, cy, dx, dy)) {
+    // crossed through: back out along the shallowest end
+    let best = 1e9;
+    for (const [x, y, onA] of [[ax, ay, 1], [bx, by, 1], [cx, cy, 0], [dx, dy, 0]]) {
+      const [px, py, qx, qy] = onA ? [cx, cy, dx, dy] : [ax, ay, bx, by];
+      const L = Math.hypot(qx - px, qy - py) || 1, Nx = -(qy - py) / L, Ny = (qx - px) / L;
+      const sd = (x - px) * Nx + (y - py) * Ny;
+      if (Math.abs(sd) < best) {
+        best = Math.abs(sd);
+        const sg = sd >= 0 ? 1 : -1;
+        if (onA) { g.qx = x; g.qy = y; g.ox = x - sd * Nx; g.oy = y - sd * Ny; g.nx = -sg * Nx; g.ny = -sg * Ny; }
+        else { g.ox = x; g.oy = y; g.qx = x - sd * Nx; g.qy = y - sd * Ny; g.nx = sg * Nx; g.ny = sg * Ny; }
+      }
+    }
+    g.gap = -(best + ra + rc);
+    return g;
+  }
+  if (!segA && !segC) { g.qx = ax; g.qy = ay; g.ox = cx; g.oy = cy; }
+  else if (segA && !segC) { nearOn(cx, cy, ax, ay, bx, by, _n); g.qx = _n[0]; g.qy = _n[1]; g.ox = cx; g.oy = cy; }
+  else if (!segA && segC) { nearOn(ax, ay, cx, cy, dx, dy, _n); g.qx = ax; g.qy = ay; g.ox = _n[0]; g.oy = _n[1]; }
+  else {
+    let best = 1e9;
+    for (const [x, y, onA] of [[ax, ay, 1], [bx, by, 1], [cx, cy, 0], [dx, dy, 0]]) {
+      if (onA) nearOn(x, y, cx, cy, dx, dy, _n); else nearOn(x, y, ax, ay, bx, by, _n);
+      const d = Math.hypot(x - _n[0], y - _n[1]);
+      if (d < best) { best = d; if (onA) { g.qx = x; g.qy = y; g.ox = _n[0]; g.oy = _n[1]; } else { g.ox = x; g.oy = y; g.qx = _n[0]; g.qy = _n[1]; } }
+    }
+  }
+  const ex = g.qx - g.ox, ey = g.qy - g.oy, d = Math.hypot(ex, ey);
+  if (d > 1e-6) { g.nx = ex / d; g.ny = ey / d; } else { g.nx = 0; g.ny = -1; }
+  g.gap = d - ra - rc;
+  return g;
+}
+const extentOf = s => (s.type === 'circle' ? [s.c[0], s.c[1], s.r]
+  : [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]) / 2 + (s.r || 2)]);
+
 export class World {
   constructor(layout, opts = {}) {
     this.layout = layout;
@@ -345,12 +614,34 @@ export class World {
     this.railById = Object.fromEntries(this.rails.map(r => [r.id, r]));
     this.rotors = layout.rotors.map(d => new Rotor(d));
     this.rotorById = Object.fromEntries(this.rotors.map(r => [r.id, r]));
+    // parts glued to other moving parts: each tree of them is one rig
+    for (const r of this.rotors) {
+      const h = r.def.host && this.rotorById[r.def.host];
+      if (h && h !== r) { r.parent = h; r.pinned = r.def.joint !== 'weld'; }
+    }
+    this.rigs = [];
+    for (const root of this.rotors) {
+      if (root.parent || !this.rotors.some(r => r.parent === root)) continue;
+      const list = [root];
+      for (let i = 0; i < list.length && list.length < 64; i++) for (const r of this.rotors) if (r.parent === list[i] && !list.includes(r)) list.push(r);
+      this.rigs.push(new Rig(list));
+    }
+    // a loop of parts glued to each other has no frame to hang from: cut it
+    for (const r of this.rotors) if (r.parent && !r.rig) r.parent = null;
+    this._v = [0, 0]; this._v2 = [0, 0];
     this.helices = layout.helices.map(d => new Helix(d));
     this.helixById = Object.fromEntries(this.helices.map(h => [h.id, h]));
     this.funnels = layout.funnels;
     // a real basket has sides: its prongs keep a ball in, though one can come in between them
     if (this.real) for (const f of this.funnels) f.sides = [[f.left[0], f.left[1], f.base[0], f.base[1]], [f.right[0], f.right[1], f.base[0], f.base[1]]];
     this.solids = layout.solids;
+    // things that sound when struck: bells, tubes, blocks, drum skins, strings
+    this.instruments = this.solids.filter(o => o.inst);
+    this._g = { qx: 0, qy: 0, ox: 0, oy: 0, nx: 0, ny: 1, gap: 1 };
+    this.striking = this.rotors.some(r => r.strikers.length || r.def.strikeShapes);
+    this.flippers = this.rotors.filter(r => r.def.flip);
+    this.keys = { left: false, right: false };
+    this.stepN = 0;
     this.lift = layout.lift ? new Lift(layout.lift) : null;
     // ball drops: where balls come back in when there is no lift queue
     this.spawns = (layout.spawns || []).map(s => ({ ...s, t: 0 }));
@@ -445,7 +736,11 @@ export class World {
     const ev = this.events;
     if (this.lift) { this.lift.update(dt); this.pickup(); }
     if (this.spawns.length) this.spawnStep(dt);
-    for (const r of this.rotors) r.step(dt, ev);
+    this.stepN++;
+    if (this.flippers.length) this.flipperStep(dt);
+    for (const r of this.rotors) if (!r.rig) r.step(dt, ev);
+    for (const g of this.rigs) g.step(dt, ev);
+    if (this.striking) this.strikeContacts();
     for (const b of this.balls) {
       if (b.ignoreT > 0) { b.ignoreT -= dt; if (b.ignoreT <= 0) b.ignore = null; }
       if (b.state === 'rail') this.stepRail(b, dt);
@@ -883,6 +1178,7 @@ export class World {
     let dx = b.x - qx, dy = b.y - qy;
     const rr = BALL_R + sr;
     const d2 = dx * dx + dy * dy;
+    if (mat.soft) return this.softSeg(b, ex, ey, L2, t, qx, qy, d2, rr, mat, rotor);
     if (d2 >= rr * rr) return false;
     const d = Math.sqrt(d2) || 1e-6;
     const nx = dx / d, ny = dy / d;
@@ -909,11 +1205,32 @@ export class World {
     this.resolve(b, sh.wx + dx / d * sh.r, sh.wy + dy / d * sh.r, dx / d, dy / d, rr - d, sh, r);
   }
 
+  // a string or drum skin: the ball may sink past the wire's line, so which
+  // side it came from is remembered for as long as it stays in contact
+  softSeg(b, ex, ey, L2, t, qx, qy, d2, rr, mat, rotor) {
+    const L = Math.sqrt(L2), Nx = -ey / L, Ny = ex / L;
+    const sd = (b.x - qx) * Nx + (b.y - qy) * Ny;
+    const key = mat.id || 'soft', mem = (b.soft || (b.soft = {}))[key];
+    const live = !!mem && this.stepN - mem.n <= 3;
+    if (!live && d2 >= rr * rr) return false;
+    // off the end of the string, it lets go
+    if ((t <= 0 || t >= 1) && d2 >= rr * rr) return false;
+    const side = live ? mem.side : (sd >= 0 ? 1 : -1);
+    const pen = rr - side * sd;
+    if (pen <= 0) return false;
+    const m = live ? mem : { side, vin: 0, kicked: false };
+    m.n = this.stepN; b.soft[key] = m;
+    this.softContact(b, qx, qy, side * Nx, side * Ny, pen, mat, rotor, !live, m);
+    return true;
+  }
+
   resolve(b, qx, qy, nx, ny, pen, mat, rotor, kvx = 0, kvy = 0) {
     b.x += nx * pen; b.y += ny * pen;
     let vqx = kvx, vqy = kvy, rn = 0, rt = 0, invI = 0;
     const tx = -ny, ty = nx;
-    if (rotor) {
+    const rig = rotor && rotor.rig;
+    if (rig) { rig.vel(rotor, qx, qy, this._v); vqx = this._v[0]; vqy = this._v[1]; }
+    else if (rotor) {
       const rx = qx - rotor.px, ry = qy - rotor.py;
       vqx = -rotor.omega * ry; vqy = rotor.omega * rx;
       rn = rx * ny - ry * nx; rt = rx * ty - ry * tx; invI = 1 / rotor.I;
@@ -922,21 +1239,224 @@ export class World {
     const vn = rvx * nx + rvy * ny;
     if (vn >= 0) return;
     const m = 1;
-    const kN = 1 / m + rn * rn * invI;
+    const kN = 1 / m + (rig ? rig.invMass(rotor, qx, qy, nx, ny) : rn * rn * invI);
     const e = -vn > 60 ? (mat.e ?? 0.3) : 0;
     const jn = -(1 + e) * vn / kN;
     b.vx += jn * nx; b.vy += jn * ny;
-    if (rotor) rotor.omega -= jn * rn * invI;
+    if (rotor) { if (rig) rig.push(rotor, qx, qy, nx, ny, -jn); else rotor.omega -= jn * rn * invI; rotor.touchN = this.stepN; }
+    // a bumper: struck hard enough, its ring snaps out and throws the ball
+    if (mat.kick && -vn > 40) { b.vx += mat.kick * nx; b.vy += mat.kick * ny; this.events.push({ type: 'kick', x: qx, y: qy, id: mat.id, speed: -vn }); }
     // friction with spin
     const vt = rvx * tx + rvy * ty - b.w * BALL_R;
-    const kT = 1 / m + BALL_R * BALL_R * B_INV_I + rt * rt * invI;
+    const kT = 1 / m + BALL_R * BALL_R * B_INV_I + (rig ? rig.invMass(rotor, qx, qy, tx, ty) : rt * rt * invI);
     let jt = -vt / kT;
     const mu = mat.mu ?? MU;
     if (jt > mu * jn) jt = mu * jn; else if (jt < -mu * jn) jt = -mu * jn;
     b.vx += jt * tx; b.vy += jt * ty;
     b.w -= BALL_R * jt * B_INV_I;
-    if (rotor) rotor.omega -= jt * rt * invI;
-    if (-vn > 45) this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat || 'wire', id: mat.id || (rotor && rotor.id), note: mat.note });
+    if (rig) rig.push(rotor, qx, qy, tx, ty, -jt); else if (rotor) rotor.omega -= jt * rt * invI;
+    if (-vn > 45) this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat || 'wire', id: mat.id || (rotor && rotor.id), note: mat.note, snd: mat.snd });
+  }
+
+  // a string or a drum skin gives: the ball sinks in against a spring and is
+  // thrown back out, instead of stopping dead on the surface
+  softContact(b, qx, qy, nx, ny, pen, mat, rotor, fresh, mem) {
+    const S = mat.soft;
+    let vqx = 0, vqy = 0, rn = 0, invI = 0;
+    const rig = rotor && rotor.rig;
+    if (rig) { rig.vel(rotor, qx, qy, this._v); vqx = this._v[0]; vqy = this._v[1]; }
+    else if (rotor) {
+      const rx = qx - rotor.px, ry = qy - rotor.py;
+      vqx = -rotor.omega * ry; vqy = rotor.omega * rx;
+      rn = rx * ny - ry * nx; invI = 1 / rotor.I;
+    }
+    let vn = (b.vx - vqx) * nx + (b.vy - vqy) * ny;
+    // a new touch, not the same one held for several steps, sounds it
+    if (fresh && -vn > 45) {
+      this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat, id: mat.id || (rotor && rotor.id), note: mat.note, snd: mat.snd });
+    }
+    if (mem && -vn > mem.vin) mem.vin = -vn;
+    // a band bumper snaps back as the ball leaves it: harder than it went in
+    if (mat.kick && mem && !mem.kicked && vn > 0 && pen < 2 && mem.vin > 60) {
+      mem.kicked = true;
+      this.events.push({ type: 'kick', x: qx, y: qy, id: mat.id, speed: mem.vin });
+      b.vx += mat.kick * nx; b.vy += mat.kick * ny; vn += mat.kick;
+    }
+    if (rotor) rotor.touchN = this.stepN;
+    // past its give it is as hard as anything
+    if (pen > S.depth) {
+      b.x += nx * (pen - S.depth); b.y += ny * (pen - S.depth);
+      if (vn < 0) { b.vx -= vn * nx; b.vy -= vn * ny; vn = 0; }
+      pen = S.depth;
+    }
+    const a = S.k * pen - S.c * vn;
+    if (a <= 0) return;
+    const dv = a * DT;
+    b.vx += nx * dv; b.vy += ny * dv;
+    if (rig) rig.push(rotor, qx, qy, nx, ny, -dv); else if (rotor) rotor.omega -= dv * rn * invI;
+    // a little drag along it, so a ball can come to rest on a slack string
+    const tx = -ny, ty = nx, vt = (b.vx - vqx) * tx + (b.vy - vqy) * ty;
+    const f = Math.min(Math.abs(vt), (mat.mu ?? 0.1) * dv) * Math.sign(vt);
+    b.vx -= f * tx; b.vy -= f * ty;
+  }
+
+  // ---- flippers: fired by a key held down, by a tap, by a ball landing on
+  // the paddle, or on a timer. Fired, the coil drives the paddle up for its
+  // hold time; let go, it falls back on its spring.
+  flipperStep(dt) {
+    for (const r of this.flippers) {
+      const F = r.def.flip;
+      r.cool -= dt;
+      if (F.mode === 'ball') {
+        // a ball on the paddle, bouncing or rolling, counts as there
+        r.onFor = this.stepN - r.touchN < 30 && !r.firing ? r.onFor + dt : 0;
+        if (r.onFor >= F.delay && r.cool <= 0) this.fire(r);
+      } else if (F.mode === 'timer') {
+        r.timer -= dt;
+        if (r.timer <= 0) { r.timer = F.every; this.fire(r); }
+      }
+      r.fireT -= dt;
+      const held = F.mode === 'keys' && this.keys[F.key];
+      const on = held || r.fireT > 0;
+      if (on && !r.firing) this.events.push({ type: 'flip', id: r.id, x: r.px, y: r.py, up: true });
+      if (!on && r.firing) this.events.push({ type: 'flip', id: r.id, x: r.px, y: r.py, up: false });
+      r.firing = on;
+    }
+  }
+  fire(r, hold) {
+    if (!r || !r.def.flip) return;
+    r.fireT = Math.max(r.fireT, hold ?? r.def.flip.hold);
+    r.cool = r.def.flip.hold + 0.25;
+  }
+  // the player's keys: true while held
+  press(side, down) { this.keys[side] = down; }
+
+  // ---- moving parts meeting other things. A lever's striker on a bell, a
+  // seesaw's arm on a wood block, a spinner's paddle on another spinner:
+  // hard contact, with an impulse that sends both bodies back.
+  strikeContacts() {
+    const R = this.rotors, S = this.solids;
+    for (const r of R) {
+      const all = r.def.strikeShapes;
+      if (!all && !r.strikers.length) continue;
+      const reach = (r.def.reach || 260) + 20;
+      for (const s of all ? S : this.instruments) {
+        if (s._part === r.id) continue;   // its own frame
+        const e = s._ext || (s._ext = extentOf(s));
+        if (Math.hypot(e[0] - r.px, e[1] - r.py) > reach + e[2]) continue;
+        for (const k of r.strikers) this.touchStatic(r, k, s, true);
+        if (all) for (const sh of r.shapes) if (sh.collide !== false) this.touchStatic(r, sh, s, false);
+      }
+    }
+    for (let i = 0; i < R.length; i++) {
+      const a = R[i];
+      if (!a.def.strikeShapes) continue;
+      for (let j = i + 1; j < R.length; j++) {
+        const c = R[j];
+        if (!c.def.strikeShapes) continue;
+        if (Math.hypot(a.px - c.px, a.py - c.py) > (a.def.reach || 260) + (c.def.reach || 260)) continue;
+        for (const p of a.shapes) if (p.collide !== false) {
+          for (const q of c.shapes) if (q.collide !== false) this.touchPair(a, p, c, q);
+          for (const q of c.strikers) this.touchPair(a, p, c, q);
+        }
+        for (const p of a.strikers) for (const q of c.shapes) if (q.collide !== false) this.touchPair(a, p, c, q);
+      }
+    }
+  }
+
+  touchStatic(r, sh, s, head) {
+    const g = this._g;
+    gapOf(g, sh.wax ?? sh.wx, sh.way ?? sh.wy, sh.wbx, sh.wby, sh.r || 2.5,
+      s.type === 'seg' ? s.a[0] : s.c[0], s.type === 'seg' ? s.a[1] : s.c[1], s.type === 'seg' ? s.b[0] : undefined, s.type === 'seg' ? s.b[1] : undefined, s.r || 2);
+    const rx = g.qx - r.px, ry = g.qy - r.py, rn = rx * g.ny - ry * g.nx;
+    // a lever that has just met its stop with its head on the instrument:
+    // the stop is where the head meets it, so that is a strike too
+    if (head && s.inst && r.limitEv && !r.limitEv.struck && g.gap < 2.5) {
+      r.limitEv.struck = true;
+      this.knock(g, r.limitEv.speed * Math.hypot(rx, ry), s, null, r.id);
+      return;
+    }
+    if (r.rig) return this.touchRig(r, null, sh, s, g);
+    if (g.gap >= 0 || Math.abs(rn) < 0.5) return;
+    const vn = r.omega * rn;
+    if (vn < 0) {
+      const e = -vn < 25 ? 0 : (s.e ?? 0.3);   // resting on it: no bounce
+      r.omega -= (1 + e) * r.omega;
+      if (-vn > 30) this.knock(g, -vn, s, sh, r.id);
+    }
+    const dth = -g.gap / rn;
+    r.theta += dth > 0.05 ? 0.05 : dth < -0.05 ? -0.05 : dth;
+    r.transform();
+  }
+
+  touchPair(a, p, c, q) {
+    // parts glued together do not meet each other
+    if (a.rig && a.rig === c.rig) return;
+    const g = this._g;
+    gapOf(g, p.wax ?? p.wx, p.way ?? p.wy, p.wbx, p.wby, p.r || 2.5, q.wax ?? q.wx, q.way ?? q.wy, q.wbx, q.wby, q.r || 2.5);
+    if (g.gap >= 0) return;
+    if (a.rig || c.rig) return this.touchRig(a, c, p, q, g);
+    const ax = g.qx - a.px, ay = g.qy - a.py, cx = g.ox - c.px, cy = g.oy - c.py;
+    const ra = ax * g.ny - ay * g.nx, rc = cx * g.ny - cy * g.nx;
+    const ka = ra * ra / a.I, kc = rc * rc / c.I, k = ka + kc;
+    if (k < 1e-9) return;
+    const vn = a.omega * ra - c.omega * rc;
+    if (vn < 0) {
+      const e = -vn < 25 ? 0 : Math.max(p.e ?? 0.2, q.e ?? 0.2);
+      const j = -(1 + e) * vn / k;
+      a.omega += j * ra / a.I; c.omega -= j * rc / c.I;
+      if (-vn > 30) this.knock(g, -vn, q, p, a.id, c.id);
+    }
+    const sep = -g.gap, cl = v => (v > 0.05 ? 0.05 : v < -0.05 ? -0.05 : v);
+    if (Math.abs(ra) > 0.5) a.theta += cl(sep * (ka / k) / ra);
+    if (Math.abs(rc) > 0.5) c.theta -= cl(sep * (kc / k) / rc);
+    a.transform(); c.transform();
+  }
+
+  // a contact where one side or both is a rig of glued parts: the same
+  // impulse as above, through each side's mass as felt at the contact
+  touchRig(a, c, p, q, g) {
+    const va = this._v, vc = this._v2;
+    this.ptVel(a, g.qx, g.qy, va);
+    if (c) this.ptVel(c, g.ox, g.oy, vc); else { vc[0] = 0; vc[1] = 0; }
+    const ka = this.ptInv(a, g.qx, g.qy, g.nx, g.ny), kc = c ? this.ptInv(c, g.ox, g.oy, g.nx, g.ny) : 0, k = ka + kc;
+    if (k < 1e-9) return;
+    const vn = (va[0] - vc[0]) * g.nx + (va[1] - vc[1]) * g.ny;
+    if (vn < 0) {
+      const e = -vn < 25 ? 0 : c ? Math.max(p.e ?? 0.2, q.e ?? 0.2) : (q.e ?? 0.3);
+      const j = -(1 + e) * vn / k;
+      this.ptPush(a, g.qx, g.qy, g.nx, g.ny, j);
+      if (c) this.ptPush(c, g.ox, g.oy, g.nx, g.ny, -j);
+      if (-vn > 30) { if (c) this.knock(g, -vn, q, p, a.id, c.id); else this.knock(g, -vn, q, p, a.id); }
+    }
+    const sep = -g.gap;
+    this.ptShift(a, g.qx, g.qy, g.nx, g.ny, sep * ka / k);
+    if (c) this.ptShift(c, g.ox, g.oy, g.nx, g.ny, -sep * kc / k);
+  }
+  ptVel(r, x, y, out) {
+    if (r.rig) return r.rig.vel(r, x, y, out);
+    out[0] = -r.omega * (y - r.py); out[1] = r.omega * (x - r.px); return out;
+  }
+  ptInv(r, x, y, nx, ny) {
+    if (r.rig) return r.rig.invMass(r, x, y, nx, ny);
+    const rn = (x - r.px) * ny - (y - r.py) * nx; return rn * rn / r.I;
+  }
+  ptPush(r, x, y, nx, ny, j) {
+    if (r.rig) return r.rig.push(r, x, y, nx, ny, j);
+    r.omega += j * ((x - r.px) * ny - (y - r.py) * nx) / r.I;
+  }
+  ptShift(r, x, y, nx, ny, s) {
+    if (r.rig) return r.rig.shift(r, x, y, nx, ny, s, 0.05);
+    const rn = (x - r.px) * ny - (y - r.py) * nx;
+    if (Math.abs(rn) < 0.5) return;
+    const d = s / rn; r.theta += d > 0.05 ? 0.05 : d < -0.05 ? -0.05 : d; r.transform();
+  }
+
+  // the sound of two things meeting: each that is an instrument sounds
+  knock(g, speed, s, sh, by, owner = s._part) {
+    const at = (o, id, x, y) => ({ type: 'hit', x, y, speed, mat: o.mat || 'lever', id: o.id || id, note: o.note, snd: o.snd, by });
+    this.events.push(at(s, owner || by, g.ox, g.oy));
+    if (sh && sh.mat && (sh.note != null || sh.id)) this.events.push(at(sh, by, g.qx, g.qy));
   }
 
   ballContacts() {

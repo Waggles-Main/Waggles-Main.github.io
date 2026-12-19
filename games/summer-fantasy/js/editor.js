@@ -4,8 +4,8 @@
 
 import { BALL_R } from './engine.js';
 import {
-  TYPES, CATALOG, newPart, duplicatePart, movePart, flipPart, canFlip, partEnds, partName,
-  nearestOnPoly, NOTES, noteName, SNAP_PX, lineTrack, slopeText, woodPts,
+  TYPES, CATALOG, newPart, newKit, duplicatePart, movePart, flipPart, canFlip, partEnds, partName,
+  nearestOnPoly, NOTES, noteName, SNAP_PX, lineTrack, slopeText, woodPts, remount, rotorAt, strikeHead, isLever, riders, pivotOf,
 } from './scene.js';
 
 const GRID = 25;
@@ -72,6 +72,16 @@ const ICONS = {
   basket: '<path d="M24 40 L6 10 M24 40 L15 7 M24 40 L24 6 M24 40 L33 7 M24 40 L42 10" stroke-width="2.5"/><ellipse cx="24" cy="40" rx="5" ry="2" stroke-width="2"/>',
   rocker: '<path d="M4 8 C6 34 14 38 20 38" stroke-width="3"/><path d="M28 38 C34 38 42 34 44 8" stroke-width="3"/><circle cx="24" cy="30" r="4" fill="currentColor"/>',
   tbranch: '<path d="M16 4 L22 16 M32 4 L26 16" stroke-width="2.5"/><path d="M12 24 L24 30 L36 18" stroke-width="3"/><path d="M24 30 L24 36" stroke-width="2.5"/><path d="M4 38 L14 32 M44 38 L34 32" stroke-width="3"/>',
+  lever: '<path d="M6 34 L40 22" stroke-width="3.5"/><path d="M20 29 L24 6" stroke-width="2.5"/><circle cx="24" cy="7" r="4.5" fill="currentColor"/><circle cx="20" cy="29" r="2.5"/>',
+  hammer: '<path d="M6 12 L42 22" stroke-width="3.5"/><path d="M28 18 L30 42" stroke-width="2.5"/><circle cx="30" cy="41" r="4.5" fill="currentColor"/><circle cx="28" cy="18" r="2.5"/>',
+  belllever: '<circle cx="14" cy="14" r="9" stroke-width="2.5"/><path d="M10 40 L44 30" stroke-width="3"/><path d="M28 35 L24 16" stroke-width="2.2"/><circle cx="24" cy="17" r="3.5" fill="currentColor"/>',
+  chimelever: '<rect x="8" y="6" width="9" height="34" rx="4.5" stroke-width="2.5"/><path d="M20 10 L44 18" stroke-width="3"/><path d="M32 14 L24 38" stroke-width="2.2"/><circle cx="23" cy="38" r="3.5" fill="currentColor"/>',
+  drum: '<path d="M6 16 L42 16 L40 40 L8 40 Z" stroke-width="2.5" fill="currentColor" fill-opacity=".25"/><path d="M6 16 L42 16" stroke-width="4"/><path d="M14 4 L22 14 M34 4 L26 14" stroke-width="2"/>',
+  cymbal: '<path d="M4 18 Q24 8 44 18 Q24 21 4 18 Z" stroke-width="2.5" fill="currentColor" fill-opacity=".3"/><path d="M24 18 L24 42 M16 42 L32 42" stroke-width="2.5"/>',
+  string: '<path d="M4 24 L24 32 L44 24" stroke-width="2"/><circle cx="4" cy="24" r="3.5" stroke-width="2"/><circle cx="44" cy="24" r="3.5" stroke-width="2"/><circle cx="24" cy="18" r="5" fill="currentColor"/>',
+  flipper: '<path d="M8 22 L40 30 L41 33 L8 31 Z" stroke-width="2.5" fill="currentColor" fill-opacity=".3"/><circle cx="9" cy="26" r="5" stroke-width="2.5"/><path d="M14 16 L36 21" stroke-width="1.5" stroke-dasharray="3 3"/>',
+  bumper: '<circle cx="24" cy="24" r="16" stroke-width="3"/><circle cx="24" cy="24" r="9" fill="currentColor" fill-opacity=".35" stroke-width="2"/><path d="M4 10 L9 14 M44 10 L39 14 M24 2 L24 6" stroke-width="2"/>',
+  band: '<circle cx="8" cy="12" r="4" stroke-width="2.5"/><circle cx="40" cy="36" r="4" stroke-width="2.5"/><path d="M11 15 L22 30 L37 33" stroke-width="3.5"/><circle cx="22" cy="20" r="4.5" fill="currentColor"/>',
   seesaw: '<path d="M4 18 L44 30" stroke-width="3.5"/><path d="M24 25 L16 40 L32 40 Z" stroke-width="2.5" fill="currentColor" fill-opacity=".25"/><circle cx="10" cy="12" r="4.5" fill="currentColor"/>',
   spinner: '<path d="M24 24 L24 5 M24 24 L43 24 M24 24 L24 43 M24 24 L5 24" stroke-width="3"/><circle cx="24" cy="24" r="4" fill="currentColor"/><path d="M36 6 A20 20 0 0 1 42 12" stroke-width="2"/>',
   tipper: '<path d="M6 30 L42 22" stroke-width="3"/><path d="M30 16 L30 25 M30 25 L42 22 L43 17" stroke-width="2.5"/><circle cx="8" cy="34" r="4" fill="currentColor"/><rect x="2" y="39" width="12" height="5" rx="1" fill="currentColor" fill-opacity=".35"/>',
@@ -81,6 +91,14 @@ const ICONS = {
 const icon = (type, color) => `<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" style="color:${color}">${ICONS[type] || ''}</svg>`;
 
 // ---------------------------------------------------------------- editor
+
+// the readout next to the pointer while a dragged part would glue
+const GLUE_SAY = {
+  pin: n => `Let go to pin it to ${n}`,
+  weld: n => `Let go to stick it to ${n}`,
+  mount: n => `Let go to mount it on ${n}`,
+  off: n => `Let go to take it off ${n}`,
+};
 
 export class Editor {
   constructor(app) {
@@ -185,9 +203,13 @@ export class Editor {
         if (dd < d) d = dd;
       }
     }
+    if (own.mount) {
+      const r = world.rotorById[own.mount];
+      if (r) for (const s of r.shapes) if (s.id === p.id) d = Math.min(d, Math.max(0, s.type === 'seg' ? segDist(x, y, s.wax, s.way, s.wbx, s.wby) - s.r : Math.hypot(x - s.wx, y - s.wy) - s.r));
+    }
     for (const id of own.rotors) {
       const r = world.rotorById[id]; if (!r) continue;
-      for (const s of r.shapes) d = Math.min(d, s.type === 'seg' ? segDist(x, y, s.wax, s.way, s.wbx, s.wby) - s.r : Math.hypot(x - s.wx, y - s.wy) - s.r);
+      for (const s of r.shapes) if (!s.id || s.id === p.id) d = Math.min(d, s.type === 'seg' ? segDist(x, y, s.wax, s.way, s.wbx, s.wby) - s.r : Math.hypot(x - s.wx, y - s.wy) - s.r);
       const v = r.def.vis || {}, tmp = [0, 0];
       if (v.disc) { r.world(v.disc[0], v.disc[1], tmp); d = Math.min(d, Math.max(0, Math.hypot(x - tmp[0], y - tmp[1]) - v.discR)); }
       if (r.def.bell) d = Math.min(d, Math.max(0, Math.hypot(x - r.def.bell.c[0], y - r.def.bell.c[1]) - r.def.bell.r));
@@ -204,8 +226,12 @@ export class Editor {
       const tri = [f.left, f.right, f.base];
       d = Math.min(d, inPoly(x, y, tri) ? 2 : Math.min(segDist(x, y, ...f.left, ...f.base), segDist(x, y, ...f.right, ...f.base), segDist(x, y, ...f.left, ...f.right)));
     }
-    for (const i of own.solids) { const s = layout.solids[i]; if (s && s.a) d = Math.min(d, Math.max(0, segDist(x, y, ...s.a, ...s.b) - (s.r || 0))); }
-    if (p.type === 'wood' && inPoly(x, y, woodPts(p))) d = 0;
+    for (const i of own.solids) {
+      const s = layout.solids[i];
+      if (s && s.a) d = Math.min(d, Math.max(0, segDist(x, y, ...s.a, ...s.b) - (s.r || 0)));
+      else if (s && s.c) d = Math.min(d, Math.max(0, Math.hypot(x - s.c[0], y - s.c[1]) - s.r));
+    }
+    if (p.type === 'wood' && !p.on && inPoly(x, y, woodPts(p))) d = 0;
     if (p.type === 'ball') {
       d = Math.min(d, Math.max(0, Math.hypot(x - p.x, y - p.y) - BALL_R));
       const b = world.balls.find(o => o.part === p.id && o.state !== 'wait');
@@ -236,13 +262,19 @@ export class Editor {
   // what the renderer draws behind the selected parts
   outline() {
     const ps = this.selected(); if (!ps.length) return null;
-    const out = { lines: [], circles: [], polys: [] };
+    const out = { lines: [], circles: [], polys: [], rings: [] };
     for (const p of ps) this.outlineOf(p, out);
     return out;
   }
-  outlineOf(p, out = { lines: [], circles: [], polys: [] }) {
+  outlineOf(p, out = { lines: [], circles: [], polys: [], rings: [] }) {
     const { layout, world } = this.app, own = layout.own[p.id];
     if (!own) return out;
+    if (own.mount) {
+      const r = world.rotorById[own.mount];
+      if (r) for (const s of r.shapes) if (s.id === p.id) { if (s.type === 'seg') out.lines.push([[s.wax, s.way], [s.wbx, s.wby]]); else out.circles.push([s.wx, s.wy, s.r]); }
+    }
+    // a lever: the dashed ring is where its striker comes to rest
+    if (isLever(p) && out.rings) { const h = strikeHead(rotorAt(p)); if (h) out.rings.push([h.x, h.y, h.r]); }
     for (const id of own.rails) {
       const r = world.railById[id]; if (!r) continue;
       const l = [];
@@ -253,6 +285,7 @@ export class Editor {
     for (const id of own.rotors) {
       const r = world.rotorById[id]; if (!r) continue;
       for (const s of r.shapes) {
+        if (s.id && s.id !== p.id) continue;
         if (s.type === 'seg') out.lines.push([[s.wax, s.way], [s.wbx, s.wby]]);
         else out.circles.push([s.wx, s.wy, s.r]);
       }
@@ -264,8 +297,8 @@ export class Editor {
     }
     for (const id of own.helices) { const h = world.helixById[id]; if (h) out.polys.push(box2poly(helixBox(h))); }
     for (const id of own.funnels) { const f = layout.funnels.find(o => o.id === id); if (f) out.polys.push([f.left, f.right, f.base]); }
-    for (const i of own.solids) { const s = layout.solids[i]; if (s && s.a) out.lines.push([s.a, s.b]); }
-    if (p.type === 'wood') out.polys.push(woodPts(p));
+    for (const i of own.solids) { const s = layout.solids[i]; if (s && s.a) out.lines.push([s.a, s.b]); else if (s && s.c) out.circles.push([s.c[0], s.c[1], s.r]); }
+    if (p.type === 'wood' && !p.on) out.polys.push(woodPts(p));
     if (p.type === 'ball') {
       out.circles.push([p.x, p.y, BALL_R]);
       const b = world.balls.find(o => o.part === p.id && o.state !== 'wait');
@@ -377,7 +410,7 @@ export class Editor {
       if (!this.group.includes(hit.id)) this.select(hit.id);
       else if (hit.id !== this.sel) { this.sel = hit.id; this.select(hit.id, { keep: true }); }
     }
-    const ps = this.selected();
+    const ps = this.withMounted(this.selected());
     this.drag = { kind: 'press', x0: x, y0: y, sx, sy, orig: ps.map(clone) };
     return true;
   }
@@ -428,12 +461,18 @@ export class Editor {
       this.snap = null;
       if (s) { dx += s.dx; dy += s.dy; this.snap = s.at; }
       else if (this.grid) { dx = Math.round(dx / GRID) * GRID; dy = Math.round(dy / GRID) * GRID; }
+      const moving = new Set(d.orig.map(o => o.id));
       for (const o of d.orig) {
-        const np = clone(o); movePart(np, dx, dy);
+        const np = clone(o), [mx, my] = this.inFrame(o, dx, dy, moving); movePart(np, mx, my);
         const i = this.scene.parts.findIndex(q => q.id === np.id);
         if (i >= 0) this.scene.parts[i] = np;
       }
-      this.app.readout(this.snap ? (lone && lone.type === 'ball' ? 'On the track' : 'Joined') : d.orig.length > 1 ? `${d.orig.length} parts` : null, sx, sy);
+      // one part dragged on its own: dropped on a moving part, it glues on
+      const lead = this.multi ? null : this.part();
+      d.aim = lead && this.canRide(lead) ? this.aimGlue(lead, moving) : null;
+      this.glueAim = d.aim;
+      const aimTxt = d.aim && GLUE_SAY[d.aim.kind](d.aim.name);
+      this.app.readout(aimTxt || (this.snap ? (lone && lone.type === 'ball' ? 'On the track' : 'Joined') : d.orig.length > 1 ? `${d.orig.length} parts` : null), sx, sy);
       this.app.markDirty();
     } else if (d.kind === 'handle') {
       let tx = x, ty = y;
@@ -453,7 +492,7 @@ export class Editor {
   }
   up() {
     const d = this.drag; if (!d) return;
-    this.drag = null; this.snap = null;
+    this.drag = null; this.snap = null; this.glueAim = null;
     this.app.readout(null);
     if (d.kind === 'box') {
       const ids = this.inBox(this.box).map(p => p.id);
@@ -474,9 +513,12 @@ export class Editor {
       this.select(t.id);
       return;
     }
+    const said = d.kind === 'move' && d.aim ? this.applyGlue(d.aim) : null;
     if (d.kind === 'move' || d.kind === 'handle') { this.app.markDirty(); this.commit(); this.renderInspector(); }
+    if (said) this.app.toast(...said);
   }
   cancel() {
+    if (this.drag) { this.drag.aim = null; this.glueAim = null; }
     if (this.drag && (this.drag.kind === 'draw' || this.drag.kind === 'box')) { this.drag = null; this.draft = null; this.box = null; this.snap = null; this.app.readout(null); return; }
     this.up();
   }
@@ -512,14 +554,84 @@ export class Editor {
     const n = L && L.x === x && L.y === y ? (L.n + 1) % 6 : 0;
     this.lastAdd = { x, y, n };
     x += n * 75; y += n * 50;
-    const p = newPart(this.scene, type, x, y);
+    const ps = newKit(this.scene, type, x, y), p = ps[0];
     this.app.markDirty(); this.commit();
     this.app.closeSheets();
-    this.select(p.id);
+    if (ps.length === 1) this.select(p.id);
+    else { this.group = ps.map(q => q.id); this.sel = p.id; this.select(p.id, { keep: true }); this.app.toast(`Added ${ps.map(partName).join(' and ')}`); }
     if (type === 'lift') this.app.toast('End a track at the foot of the lift to feed it');
   }
+  // ---- drag-to-glue. A part that is one body by itself glues to a moving
+  // part it is dropped on (pinned, unless it was stuck before); an instrument
+  // mounts on it. Dragged well clear of its host, a glued part lets go.
+  canRide(p) { const T = TYPES[p.type]; return !!T && (!!T.glue || (T.fields || []).some(f => f.kind === 'mount')); }
+  // the point it hangs from, in the world as it is now: a moving part's pivot,
+  // an instrument's middle
+  rideAt(p) {
+    const T = TYPES[p.type], e = p.pts && p.pts[p.pts.length - 1];
+    let q = T.glue ? pivotOf(p) : p.pts ? [(p.pts[0][0] + e[0]) / 2, (p.pts[0][1] + e[1]) / 2] : [p.x, p.y];
+    if (p.on && this.app.world.rotorById[p.on]) {
+      const F = this.frameOf(p.on), c = Math.cos(F.theta), s = Math.sin(F.theta), x = q[0] - F.pivot[0], y = q[1] - F.pivot[1];
+      q = [F.at[0] + x * c - y * s, F.at[1] + x * s + y * c];
+    }
+    return q;
+  }
+  // what dropping it here would do: glue it on, move it to another part, take
+  // it off, or nothing (null)
+  aimGlue(p, moving) {
+    const at = this.rideAt(p), s = this.app.view.s, near = Math.max(6, 14 / s), keep = Math.max(30, 60 / s);
+    const own = q => this.app.layout.own[q.id];
+    const cur = p.on && this.scene.parts.find(q => q.id === p.on);
+    const dCur = cur && own(cur) ? this.distTo(cur, at[0], at[1]) : 1e9;
+    if (dCur < near) return null;
+    let best = null, bd = near;
+    for (const q of this.scene.parts) {
+      if (q === cur || moving.has(q.id) || !own(q) || !own(q).rotors.length) continue;
+      const d = this.distTo(q, at[0], at[1]);
+      if (d < bd) { bd = d; best = q; }
+    }
+    const glue = TYPES[p.type].glue;
+    const make = (q, kind) => ({ host: q ? q.id : null, from: p.on || null, at, kind, name: partName(q || cur), outline: this.outlineOf(q || cur, { lines: [], circles: [], polys: [] }) });
+    if (best) return make(best, !glue ? 'mount' : p.glue === 'weld' ? 'weld' : 'pin');
+    if (cur && dCur >= keep) return make(null, 'off');
+    return null;
+  }
+  applyGlue(aim) {
+    const p = this.part(); if (!p) return null;
+    remount(p, aim.host, id => this.frameOf(id));
+    const undo = () => this.undo();
+    if (aim.kind === 'off') return [`Took it off ${aim.name}: it stands on the frame`, 'Undo', undo];
+    if (aim.kind === 'mount') return [`Mounted on ${aim.name}: it turns with it`, 'Undo', undo];
+    const id = p.id, other = aim.kind === 'pin' ? 'weld' : undefined;
+    const swap = () => {
+      const q = this.scene.parts.find(o => o.id === id); if (!q || !q.on) return;
+      q.glue = other; this.app.markDirty(); this.commit(); this.renderInspector();
+      this.app.toast(other ? `Stuck fast to ${aim.name}: one body now` : `Pinned to ${aim.name}: it turns on its own again`);
+    };
+    return aim.kind === 'pin'
+      ? [`Pinned to ${aim.name}: it turns on its own pin`, 'Make it stuck', swap]
+      : [`Stuck to ${aim.name}: one body with it`, 'Pin it instead', swap];
+  }
+
+  // the parts mounted on these come along with them
+  withMounted(ps) {
+    const ids = new Set(ps.map(p => p.id)), out = [...ps];
+    for (const p of ps) for (const q of riders(this.scene.parts, p.id)) if (!ids.has(q.id)) { ids.add(q.id); out.push(q); }
+    return out;
+  }
+  // a mounted part dragged on its own moves in its host's turned frame
+  inFrame(p, dx, dy, moving) {
+    if (!p.on || moving.has(p.on)) return [dx, dy];
+    const r = this.app.world.rotorById[p.on]; if (!r) return [dx, dy];
+    const c = Math.cos(-r.theta), s = Math.sin(-r.theta);
+    return [Math.round(dx * c - dy * s), Math.round(dx * s + dy * c)];
+  }
+  frameOf(id) { const r = this.app.world.rotorById[id]; return r ? { pivot: r.def.pivot, at: [r.px, r.py], theta: r.theta } : { pivot: [0, 0], theta: 0 }; }
   remove() {
     const ps = this.selected(); if (!ps.length) return;
+    // what was mounted on a deleted part stays where it is, on the frame
+    const gone = new Set(ps.map(p => p.id));
+    for (const q of this.scene.parts) if (q.on && gone.has(q.on) && !gone.has(q.id)) remount(q, null, id => this.frameOf(id));
     for (const p of ps) this.scene.parts.splice(this.scene.parts.indexOf(p), 1);
     this.select(null);
     this.app.markDirty(); this.commit();
@@ -530,8 +642,11 @@ export class Editor {
     const ok = ps.filter(p => !TYPES[p.type].one);
     if (ok.length < ps.length) this.app.toast('One chain lift per machine');
     if (!ok.length) return;
-    // copies of tracks that met still meet: their ends join up again on their own
-    const copies = ok.map(p => duplicatePart(this.scene, p));
+    // copies of tracks that met still meet: their ends join up again on their
+    // own. What rides on a copied part is copied with it, onto the copy.
+    const src = this.withMounted(ok), copies = src.map(p => duplicatePart(this.scene, p));
+    const map = new Map(src.map((p, i) => [p.id, copies[i].id]));
+    for (const c of copies) if (c.on && map.has(c.on)) c.on = map.get(c.on);
     this.app.markDirty(); this.commit();
     if (copies.length === 1) this.select(copies[0].id);
     else { this.group = copies.map(c => c.id); this.sel = this.group[this.group.length - 1]; this.select(this.sel, { keep: true }); }
@@ -543,8 +658,9 @@ export class Editor {
     this.app.markDirty(); this.commit(); this.renderInspector();
   }
   nudge(dx, dy) {
-    const ps = this.selected(); if (!ps.length) return;
-    for (const p of ps) movePart(p, dx, dy);
+    const ps = this.withMounted(this.selected()); if (!ps.length) return;
+    const moving = new Set(ps.map(p => p.id));
+    for (const p of ps) { const [mx, my] = this.inFrame(p, dx, dy, moving); movePart(p, mx, my); }
     this.app.markDirty(); this.commit();
   }
   setGrid(on) { this.grid = on; this.app.store.set('sf.grid', on ? '1' : '0'); this.sync(); this.app.toast(on ? 'Snapping to the grid' : 'Free placement'); }
@@ -659,13 +775,31 @@ export class Editor {
         };
       } else if (fd.kind === 'note') {
         const v = fd.get(p);
-        row.innerHTML = `<label>${esc(fd.label)}</label><div class="noterow"><select>${NOTES.map(n =>
+        row.innerHTML = `<label>${esc(fd.label)}</label><div class="noterow"><select>${(fd.notes || NOTES).map(n =>
           `<option value="${n}" ${n === v ? 'selected' : ''}>${noteName(n)}</option>`).join('')}</select>
           <button class="ghost" aria-label="Play the note">Play</button></div>`;
         const sel = row.querySelector('select');
         const play = () => this.app.preview(this.part());
         sel.onchange = () => { fd.set(this.part(), +sel.value); this.changed(false); play(); };
         row.querySelector('button').onclick = play;
+      } else if (fd.kind === 'mount') {
+        // the frame, or any moving part nearby
+        const { world, layout } = this.app, a = TYPES[p.type].anchor ? TYPES[p.type].anchor(p) : [p.x, p.y];
+        // anything that turns, but not what rides on this part (that would be a loop)
+        const below = new Set(riders(this.scene.parts, p.id).map(q => q.id));
+        const hosts = this.scene.parts.filter(q => q.id !== p.id && !below.has(q.id) && layout.own[q.id] && layout.own[q.id].rotors.length)
+          .map(q => { const r = world.rotorById[layout.own[q.id].rotors[0]]; return { q, d: r ? Math.hypot(r.px - a[0], r.py - a[1]) : 1e9 }; })
+          .filter(h => h.d < 700 || h.q.id === p.on).sort((u, v) => u.d - v.d).slice(0, 10);
+        row.innerHTML = `<label>${esc(fd.label)}</label><select><option value="">The frame (fixed)</option>${hosts.map(({ q }) =>
+          `<option value="${esc(q.id)}" ${q.id === p.on ? 'selected' : ''}>${esc(partName(q))}</option>`).join('')}</select>${fd.hint ? `<p class="hint">${esc(fd.hint)}</p>` : ''}`;
+        const sel = row.querySelector('select');
+        sel.onchange = () => {
+          const part = this.part();
+          remount(part, sel.value || null, id => this.frameOf(id));
+          this.changed(true);
+          const host = sel.value && partName(this.scene.parts.find(q => q.id === sel.value));
+          this.app.toast(!host ? 'Back on the frame' : TYPES[part.type].glue ? `Glued to ${host}: pinned, so it still turns on its own. Set Joint to Stuck to make them one body` : `Mounted on ${host}: it turns with it`);
+        };
       } else if (fd.kind === 'buttons') {
         row.className = 'field buttons';
         row.innerHTML = fd.items.map(([txt], i) => `<button class="ghost" data-i="${i}">${esc(txt)}</button>`).join('');
