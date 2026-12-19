@@ -184,10 +184,50 @@
   .fine{font-size:11.5px;color:#8f8c84;line-height:1.45}
   #fps{position:fixed;left:.6rem;top:5rem;font:12px var(--mono);color:#333;background:rgba(255,255,255,.8);padding:2px 6px;border-radius:4px}
 
+  /* shared machine banner */
+  #share-bar{position:fixed;left:50%;transform:translateX(-50%);top:calc(max(.6rem,env(safe-area-inset-top)) + 4.1rem);
+    display:flex;align-items:center;gap:.55rem;padding:.4rem .45rem .4rem .85rem;border-radius:14px;z-index:15;max-width:calc(100vw - 1.2rem)}
+  #share-bar .share-txt{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22rem}
+  #share-bar .share-txt b{font-weight:700}
+  #share-bar .share-dim{color:var(--dim)}
+  #share-remix{height:32px;padding:0 .8rem;border-radius:9px;background:var(--accent);color:#fff;font-size:12.5px;font-weight:700;flex:none}
+  #share-remix:hover{background:#f04a15}
+  #share-close{width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--dim);flex:none}
+  #share-close:hover{background:#efeee9;color:var(--ink)}
+
+  /* My machines & Examples sheets */
+  .lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(16rem,1fr));gap:.7rem}
+  .mcard{display:flex;flex-direction:column;border:1px solid var(--rule);border-radius:14px;overflow:hidden;background:#fff}
+  .mcard.current{border-color:var(--accent);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
+  .mthumb{width:100%;aspect-ratio:3/2;background:#f4f3ef;display:flex;align-items:center;justify-content:center;overflow:hidden;border-bottom:1px solid var(--rule);cursor:pointer;position:relative}
+  .mthumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .mthumb .mthumb-empty{font-size:12px;color:#8f8c84}
+  .mthumb .mbadge{position:absolute;top:.45rem;left:.5rem;background:var(--ink);color:#fff;font:700 10px var(--mono);padding:.15rem .45rem;border-radius:6px;letter-spacing:.04em;text-transform:uppercase}
+  .mmeta{padding:.6rem .7rem .45rem;display:flex;flex-direction:column;gap:.2rem}
+  .mmeta b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mmeta small{font-size:11.5px;color:var(--dim)}
+  .mrename{display:flex;gap:.35rem;align-items:center}
+  .mrename input{flex:1;min-width:0;height:30px;border:1px solid var(--rule);border-radius:8px;padding:0 .5rem;font:600 13px var(--sans);background:#faf9f6;-webkit-user-select:text;user-select:text}
+  .mrename button{height:30px;padding:0 .55rem;border-radius:8px;font-size:12px;font-weight:600;border:1px solid var(--rule);background:#fff}
+  .macts{display:flex;flex-wrap:wrap;gap:.3rem;padding:0 .65rem .65rem}
+  .macts button{height:30px;padding:0 .55rem;border:1px solid var(--rule);border-radius:8px;font-size:12px;font-weight:600;background:#fff}
+  .macts button:hover{background:#f6f5f1}
+  .macts button.open-btn{background:var(--ink);border-color:var(--ink);color:#fff}
+  .macts button.open-btn:hover{background:#333}
+  .macts button.danger{color:#dc2626}
+  .ex-grid{display:flex;flex-direction:column;gap:.55rem}
+  .excard{display:flex;align-items:center;gap:.75rem;text-align:left;border:1px solid var(--rule);border-radius:14px;padding:.75rem .85rem;background:#fff;width:100%}
+  .excard:hover:not(:disabled){border-color:#bdb9ad;background:#fcfbf8}
+  .excard .extxt{flex:1;min-width:0;display:flex;flex-direction:column;gap:.2rem}
+  .excard b{font-size:14px}
+  .excard small{font-size:12px;color:var(--dim);line-height:1.35}
+  .excard .extag{font:700 10px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--dim);background:#f4f3ef;padding:.2rem .5rem;border-radius:6px;flex:none}
+
   @media (min-width:900px){
     .sheet{left:auto;right:max(.8rem,env(safe-area-inset-right));top:calc(max(.6rem,env(safe-area-inset-top)) + 4.4rem);bottom:auto;
       width:24rem;max-height:calc(100vh - 6rem);border:1px solid var(--rule);border-radius:var(--r);animation:none}
-    #sheet-parts{width:38rem}
+    #sheet-parts,#sheet-library{width:38rem}
+    #sheet-examples{width:30rem}
     .grab{display:none}
     #top{max-width:none;margin:0;right:auto;min-width:32rem}
   }
@@ -230,6 +270,11 @@
 
 <div id="hint" class="glass">Tap a ball to follow it &middot; drag one to throw it &middot; tap a bell &middot; <b>Build</b> to change it</div>
 <div id="warn" hidden>Balls have nowhere to come from. Add a <b>Ball drop</b> or a <b>Chain lift</b>.</div>
+<div id="share-bar" class="glass" hidden>
+  <span class="share-txt"><b id="share-name"></b> <span class="share-dim">&middot; shared machine</span></span>
+  <button id="share-remix">Remix</button>
+  <button id="share-close" aria-label="Dismiss" title="Dismiss">&#x2715;</button>
+</div>
 
 <nav id="play-dock" class="dock glass" aria-label="Playback">
   <button id="play" aria-label="Pause" title="Pause (space)">
@@ -325,15 +370,17 @@
     <div class="msec">
       <h3>Start from</h3>
       <div class="row">
-        <button id="m-summer" class="ghost">Summer Fantasy</button>
+        <button id="m-lib" class="ghost">My machines</button>
+        <button id="m-examples" class="ghost">Examples</button>
         <button id="m-blank" class="ghost">Blank</button>
-        <button id="m-mine" class="ghost">My last machine</button>
+        <button id="m-summer" class="ghost">Summer Fantasy</button>
       </div>
-      <p class="note">Your changes save on this device as you go.</p>
+      <p class="note">Every machine has its own slot and saves on this device as you go.</p>
     </div>
     <div class="msec">
-      <h3>File</h3>
+      <h3>Share &amp; file</h3>
       <div class="row">
+        <button id="m-share" class="ghost">Copy share link</button>
         <button id="m-export" class="ghost">Save as file</button>
         <button id="m-import" class="ghost">Open a file</button>
       </div>
@@ -367,6 +414,18 @@
     </div>
     <p class="fine">After George Rhoads&rsquo; <i>Summer Fantasy</i> (Creative Machines). A fan tribute, not affiliated.</p>
   </div>
+</section>
+
+<section id="sheet-library" class="sheet" hidden aria-label="My machines">
+  <div class="grab"></div>
+  <header><h2>My machines</h2><button class="icon close" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body"><div id="lib-grid" class="lib-grid"></div></div>
+</section>
+
+<section id="sheet-examples" class="sheet" hidden aria-label="Examples">
+  <div class="grab"></div>
+  <header><h2>Examples</h2><button class="icon close" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body"><div id="ex-grid" class="ex-grid"></div></div>
 </section>
 
 <section id="sheet-save" class="sheet" hidden aria-label="Save component">

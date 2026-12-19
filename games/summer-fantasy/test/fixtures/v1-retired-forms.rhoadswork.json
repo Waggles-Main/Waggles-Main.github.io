@@ -1,0 +1,441 @@
+{
+ "v": 1,
+ "name": "Legacy v1 Fixture",
+ "origin": "blank",
+ "balls": 4,
+ "minBalls": 0,
+ "bounds": [
+  0,
+  0,
+  1737,
+  1158
+ ],
+ "fit": [
+  0,
+  0,
+  1737,
+  1158
+ ],
+ "parts": [
+  {
+   "id": "D1",
+   "type": "drop",
+   "x": 320,
+   "y": 80,
+   "every": 1.4
+  },
+  {
+   "id": "RK1",
+   "type": "rocker",
+   "x": 320,
+   "y": 210,
+   "W": 140,
+   "H": 46,
+   "gap": 32,
+   "color": "white"
+  },
+  {
+   "id": "TP1",
+   "type": "tipper",
+   "name": "Old Tipper",
+   "x": 520,
+   "y": 260,
+   "W": 64,
+   "tilt": 32,
+   "cw": 0.55
+  },
+  {
+   "id": "HM1",
+   "type": "hammer",
+   "name": "Old Hammer",
+   "x": 740,
+   "y": 260,
+   "size": 1,
+   "min": -18,
+   "max": 26,
+   "damp": 0.5,
+   "arms": [
+    {
+     "angle": 16,
+     "len": 95,
+     "end": "cup",
+     "weight": 0.24,
+     "r": 10,
+     "solid": true
+    },
+    {
+     "angle": 178,
+     "len": 74,
+     "end": "striker",
+     "weight": 0.4,
+     "r": 10,
+     "solid": true
+    }
+   ]
+  },
+  {
+   "id": "DR1",
+   "type": "drum",
+   "x": 320,
+   "y": 420,
+   "w": 92,
+   "tilt": 10,
+   "hz": 140
+  },
+  {
+   "id": "WD1",
+   "type": "wood",
+   "x": 480,
+   "y": 460,
+   "w": 80,
+   "tilt": -12,
+   "tone": 700
+  },
+  {
+   "id": "CY1",
+   "type": "cymbal",
+   "x": 640,
+   "y": 480,
+   "w": 86,
+   "tilt": 0,
+   "kind": "crash"
+  },
+  {
+   "id": "BM1",
+   "type": "bumper",
+   "x": 320,
+   "y": 560,
+   "r": 22,
+   "kick": 260,
+   "note": 81
+  },
+  {
+   "id": "OLD_BELL_LEV",
+   "name": "Legacy Bell Lever",
+   "type": "bell",
+   "size": 1,
+   "rotor": {
+    "id": "OLD_BELL_LEV",
+    "kind": "bellLever",
+    "pivot": [
+     181,
+     307
+    ],
+    "masses": [
+     {
+      "x": 135,
+      "y": 319,
+      "m": 0.9,
+      "g": "cwb"
+     },
+     {
+      "x": 222,
+      "y": 294,
+      "m": 0.25,
+      "g": "arm"
+     },
+     {
+      "x": 224,
+      "y": 272,
+      "m": 0.05,
+      "g": "hook"
+     },
+     {
+      "x": 192,
+      "y": 245,
+      "m": 0.08,
+      "g": "rod"
+     },
+     {
+      "x": 204,
+      "y": 178,
+      "m": 0.15,
+      "g": "striker"
+     }
+    ],
+    "damp": 0.8,
+    "min": 0,
+    "max": 0.42,
+    "eMin": 0.22,
+    "eMax": 0.08,
+    "shapes": [
+     {
+      "type": "seg",
+      "a": [
+       140,
+       323
+      ],
+      "b": [
+       256,
+       286
+      ],
+      "r": 3,
+      "e": 0.15,
+      "mu": 0.3,
+      "mat": "lever",
+      "ga": "cw",
+      "gb": "arm"
+     },
+     {
+      "type": "seg",
+      "a": [
+       222,
+       296
+      ],
+      "b": [
+       223,
+       276
+      ],
+      "r": 2.5,
+      "e": 0.1,
+      "mu": 0.3,
+      "mat": "lever",
+      "g": "hook"
+     }
+    ],
+    "reach": 150,
+    "vis": {
+     "arm": [
+      [
+       132,
+       322
+      ],
+      [
+       256,
+       284
+      ]
+     ],
+     "hook": [
+      [
+       222,
+       294
+      ],
+      [
+       223,
+       277
+      ],
+      [
+       237,
+       263
+      ],
+      [
+       208,
+       246
+      ]
+     ],
+     "rod": [
+      [
+       176,
+       306
+      ],
+      [
+       200,
+       186
+      ]
+     ],
+     "striker": [
+      204,
+      178,
+      9
+     ],
+     "block": [
+      127,
+      306,
+      16,
+      12
+     ],
+     "block2": [
+      128,
+      320,
+      14,
+      6
+     ]
+    },
+    "groups": {
+     "arm": [
+      "cw",
+      "arm"
+     ],
+     "hook": "hook",
+     "rod": "rod",
+     "striker": "striker",
+     "block": "cwb",
+     "block2": "cwb"
+    },
+    "sound": {
+     "kind": "bell",
+     "side": "min",
+     "note": 86
+    },
+    "bell": {
+     "c": [
+      165,
+      183
+     ],
+     "r": 33
+    }
+   }
+  },
+  {
+   "id": "OLD_CHIME_LEV",
+   "name": "Legacy Chime Lever",
+   "type": "chime",
+   "size": 1,
+   "rotor": {
+    "id": "OLD_CHIME_LEV",
+    "kind": "chimeLever",
+    "pivot": [
+     763,
+     305
+    ],
+    "masses": [
+     {
+      "x": 717,
+      "y": 298,
+      "m": 0.3,
+      "g": "arm"
+     },
+     {
+      "x": 705,
+      "y": 275,
+      "m": 0.05,
+      "g": "hook"
+     },
+     {
+      "x": 790,
+      "y": 303,
+      "m": 0.35,
+      "g": "cwb"
+     },
+     {
+      "x": 777,
+      "y": 408,
+      "m": 0.1,
+      "g": "rod"
+     },
+     {
+      "x": 787,
+      "y": 505,
+      "m": 0.25,
+      "g": "striker"
+     }
+    ],
+    "damp": 0.35,
+    "min": -0.35,
+    "max": 0.112,
+    "eMin": 0.12,
+    "eMax": 0.35,
+    "shapes": [
+     {
+      "type": "seg",
+      "a": [
+       672,
+       291
+      ],
+      "b": [
+       763,
+       312
+      ],
+      "r": 3,
+      "e": 0.15,
+      "mu": 0.3,
+      "mat": "lever",
+      "g": "arm"
+     },
+     {
+      "type": "seg",
+      "a": [
+       703,
+       295
+      ],
+      "b": [
+       704,
+       268
+      ],
+      "r": 2.5,
+      "e": 0.1,
+      "mu": 0.3,
+      "mat": "lever",
+      "g": "hook"
+     }
+    ],
+    "reach": 120,
+    "vis": {
+     "arm": [
+      [
+       674,
+       282
+      ],
+      [
+       790,
+       304
+      ]
+     ],
+     "sickle": [
+      [
+       703,
+       290
+      ],
+      [
+       703,
+       268
+      ],
+      [
+       688,
+       262
+      ],
+      [
+       705,
+       240
+      ],
+      [
+       730,
+       227
+      ]
+     ],
+     "cw": [
+      790,
+      303,
+      9
+     ],
+     "rod": [
+      [
+       766,
+       310
+      ],
+      [
+       786,
+       498
+      ]
+     ],
+     "hammer": [
+      787,
+      505,
+      9.5
+     ]
+    },
+    "groups": {
+     "arm": [
+      "arm",
+      "cw"
+     ],
+     "sickle": "hook",
+     "cw": "cwb",
+     "rod": "rod",
+     "hammer": "striker"
+    },
+    "sound": {
+     "kind": "chime",
+     "side": "max",
+     "note": 76
+    },
+    "chime": {
+     "x0": 735,
+     "y0": 340,
+     "x1": 755,
+     "y1": 555
+    }
+   }
+  }
+ ]
+}

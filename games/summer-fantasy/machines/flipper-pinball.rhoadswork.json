@@ -1,0 +1,191 @@
+{
+ "v": 2,
+ "name": "Flipper Pinball",
+ "origin": "blank",
+ "parts": [
+  {
+   "id": "D1",
+   "type": "drop",
+   "x": 600,
+   "y": 90,
+   "every": 2.4
+  },
+  {
+   "id": "T1",
+   "type": "track",
+   "color": "white",
+   "pts": [
+    [
+     260,
+     150
+    ],
+    [
+     260,
+     490
+    ],
+    [
+     450,
+     585
+    ]
+   ],
+   "start": {
+    "type": "auto"
+   },
+   "end": {
+    "type": "auto"
+   },
+   "autoPosts": true,
+   "opt": {
+    "capture": 600
+   }
+  },
+  {
+   "id": "T2",
+   "type": "track",
+   "color": "white",
+   "pts": [
+    [
+     940,
+     150
+    ],
+    [
+     940,
+     490
+    ],
+    [
+     750,
+     585
+    ]
+   ],
+   "start": {
+    "type": "auto"
+   },
+   "end": {
+    "type": "auto"
+   },
+   "autoPosts": true,
+   "opt": {
+    "capture": 600
+   }
+  },
+  {
+   "id": "B1",
+   "type": "bell",
+   "x": 600,
+   "y": 255,
+   "r": 26,
+   "style": "bumper",
+   "note": 76,
+   "ding": true,
+   "e": 0.5,
+   "kick": 340,
+   "color": "teal"
+  },
+  {
+   "id": "B2",
+   "type": "bell",
+   "x": 470,
+   "y": 380,
+   "r": 26,
+   "style": "bumper",
+   "note": 79,
+   "ding": true,
+   "e": 0.5,
+   "kick": 340,
+   "color": "teal"
+  },
+  {
+   "id": "B3",
+   "type": "bell",
+   "x": 730,
+   "y": 380,
+   "r": 26,
+   "style": "bumper",
+   "note": 83,
+   "ding": true,
+   "e": 0.5,
+   "kick": 340,
+   "color": "teal"
+  },
+  {
+   "id": "FL1",
+   "type": "flipper",
+   "x": 470,
+   "y": 610,
+   "L": 104,
+   "side": "left",
+   "rest": 28,
+   "up": 30,
+   "strength": 1.45,
+   "hold": 0.2,
+   "mode": "keys",
+   "key": "left",
+   "every": 2,
+   "color": "orange"
+  },
+  {
+   "id": "FL2",
+   "type": "flipper",
+   "x": 730,
+   "y": 610,
+   "L": 104,
+   "side": "right",
+   "rest": 28,
+   "up": 30,
+   "strength": 1.45,
+   "hold": 0.2,
+   "mode": "keys",
+   "key": "left",
+   "every": 2,
+   "color": "orange"
+  },
+  {
+   "id": "PD1",
+   "type": "pad",
+   "x": 355,
+   "y": 480,
+   "w": 80,
+   "tilt": 32,
+   "style": "pad",
+   "tension": 0.5,
+   "snare": false,
+   "depth": 44,
+   "tone": 760,
+   "kind": "crash",
+   "spring": 0.5,
+   "stand": 0,
+   "e": 0.92
+  },
+  {
+   "id": "PD2",
+   "type": "pad",
+   "x": 845,
+   "y": 480,
+   "w": 80,
+   "tilt": -32,
+   "style": "pad",
+   "tension": 0.5,
+   "snare": false,
+   "depth": 44,
+   "tone": 760,
+   "kind": "crash",
+   "spring": 0.5,
+   "stand": 0,
+   "e": 0.92
+  }
+ ],
+ "bounds": [
+  0,
+  0,
+  1200,
+  800
+ ],
+ "fit": [
+  0,
+  0,
+  1200,
+  800
+ ],
+ "balls": 4,
+ "minBalls": 0
+}

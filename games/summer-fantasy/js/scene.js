@@ -2172,10 +2172,14 @@ export function fromLayout(L, name = 'Summer Fantasy') {
     }
   }
   parts.push({ id: 'LIFT', type: 'lift', lift: L.lift, deco: { motor: d.motor, sw: d.sw, cord: d.cord, liftGuide: d.liftGuide } });
-  const scene = migrate({ v: 1, name, origin: 'summer', parts, bounds: L.bounds, fit: [70, 62, 1700, 1105], balls: 24, minBalls: 6 });
+  const scene = migrate({ v: 2, name, origin: 'summer', parts, bounds: L.bounds, fit: [70, 62, 1700, 1105], balls: 24, minBalls: 6 });
   for (const p of scene.parts) if (NAMES_SF[p.id]) p.name = NAMES_SF[p.id];
   return scene;
 }
+
+export const SCENE_VERSION = 2;
+export const MAX_PARTS = 2000;
+export const MAX_SCENE_BYTES = 2e6;
 
 // ---- older machines: upgrade combined bell/chime levers and merged instrument parts cleanly
 const INST_IDS = { LBT: 'BELLT', LBB: 'BELLB', CHM: 'CHIME' };
@@ -2229,13 +2233,14 @@ export function migrate(scene) {
     parts.push(p);
   }
   scene.parts = parts;
+  scene.v = SCENE_VERSION;
   return scene;
 }
 
 export const PRESETS = {
   summer: () => fromLayout(makeLayout()),
   blank() {
-    return { v: 1, name: 'My machine', origin: 'blank', parts: [], bounds: [0, 0, 1200, 800], fit: [0, 0, 1200, 800], balls: 8, minBalls: 0 };
+    return { v: SCENE_VERSION, name: 'My machine', origin: 'blank', parts: [], bounds: [0, 0, 1200, 800], fit: [0, 0, 1200, 800], balls: 8, minBalls: 0 };
   },
 };
 
@@ -2535,11 +2540,59 @@ export function movePart(p, dx, dy) { const T = TYPES[p.type]; if (T && T.move) 
 export function flipPart(p) { const T = TYPES[p.type]; if (T && T.flip) T.flip(p); }
 export function partEnds(p) { const T = TYPES[p.type]; return T && T.ends ? T.ends(p) : []; }
 export const canFlip = p => !!(TYPES[p.type] && TYPES[p.type].flip) && p.type !== 'gate';
+function hasOnlyFiniteNumbers(v, depth = 0) {
+  if (depth > 24) return false;
+  if (typeof v === 'number') return Number.isFinite(v);
+  if (!v || typeof v !== 'object') return true;
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) if (!hasOnlyFiniteNumbers(v[i], depth + 1)) return false;
+    return true;
+  }
+  for (const k of Object.keys(v)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (!hasOnlyFiniteNumbers(v[k], depth + 1)) return false;
+  }
+  return true;
+}
+
+export function validateScene(s) {
+  if (!s || typeof s !== 'object' || Array.isArray(s) || !Array.isArray(s.parts)) {
+    throw new Error("This file isn't a machine");
+  }
+  if (s.v != null) {
+    if (typeof s.v !== 'number' || !Number.isFinite(s.v) || s.v < 1) {
+      throw new Error("This file isn't a machine");
+    }
+    if (s.v > SCENE_VERSION) {
+      throw new Error('This machine was made by a newer version of the Studio');
+    }
+  }
+  if (s.parts.length > MAX_PARTS) {
+    throw new Error(`This machine has too many parts (limit ${MAX_PARTS})`);
+  }
+  if (!hasOnlyFiniteNumbers(s)) {
+    throw new Error("This file isn't a machine");
+  }
+  for (const p of s.parts) {
+    if (!p || typeof p !== 'object' || Array.isArray(p) || typeof p.type !== 'string' || !p.type) {
+      throw new Error("This file isn't a machine");
+    }
+  }
+  const migrated = migrate(s);
+  for (const p of migrated.parts) {
+    if (!TYPES[p.type]) {
+      throw new Error("This machine uses a part this version doesn't have: " + p.type);
+    }
+  }
+  return migrated;
+}
+
 export const serialize = scene => JSON.stringify(scene);
 export function deserialize(text) {
-  const s = JSON.parse(text);
-  if (!s || !Array.isArray(s.parts)) throw new Error('Not a sculpture');
-  const migrated = migrate(s);
-  for (const p of migrated.parts) if (!TYPES[p.type]) throw new Error('Unknown part: ' + p.type);
-  return migrated;
+  if (typeof text !== 'string') throw new Error("This file isn't a machine");
+  if (text.length > MAX_SCENE_BYTES) throw new Error('That file is too big to be a machine');
+  let s;
+  try { s = JSON.parse(text); }
+  catch { throw new Error("This file isn't a machine"); }
+  return validateScene(s);
 }

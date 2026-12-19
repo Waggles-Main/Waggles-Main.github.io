@@ -1,0 +1,149 @@
+{
+ "v": 2,
+ "name": "Scale on the Beat",
+ "origin": "blank",
+ "parts": [
+  {
+   "id": "D1",
+   "type": "drop",
+   "x": 600,
+   "y": 70,
+   "every": 2
+  },
+  {
+   "id": "GS1",
+   "type": "string",
+   "pts": [
+    [
+     500,
+     83.5
+    ],
+    [
+     700,
+     83.5
+    ]
+   ],
+   "note": 72,
+   "tension": 0.6,
+   "e": 0.85,
+   "color": "steel",
+   "pass": true
+  },
+  {
+   "id": "GS2",
+   "type": "string",
+   "pts": [
+    [
+     500,
+     162.7
+    ],
+    [
+     700,
+     162.7
+    ]
+   ],
+   "note": 74,
+   "tension": 0.6,
+   "e": 0.85,
+   "color": "steel",
+   "pass": true
+  },
+  {
+   "id": "GS3",
+   "type": "string",
+   "pts": [
+    [
+     500,
+     390
+    ],
+    [
+     700,
+     390
+    ]
+   ],
+   "note": 76,
+   "tension": 0.6,
+   "e": 0.85,
+   "color": "steel",
+   "pass": true
+  },
+  {
+   "id": "GS4",
+   "type": "string",
+   "pts": [
+    [
+     500,
+     763.1
+    ],
+    [
+     700,
+     763.1
+    ]
+   ],
+   "note": 77,
+   "tension": 0.6,
+   "e": 0.85,
+   "color": "steel",
+   "pass": true
+  },
+  {
+   "id": "GS5",
+   "type": "string",
+   "pts": [
+    [
+     500,
+     1278.1
+    ],
+    [
+     700,
+     1278.1
+    ]
+   ],
+   "note": 79,
+   "tension": 0.6,
+   "e": 0.85,
+   "color": "steel",
+   "pass": true
+  },
+  {
+   "id": "GS6",
+   "type": "string",
+   "pts": [
+    [
+     500,
+     1930.1
+    ],
+    [
+     700,
+     1930.1
+    ]
+   ],
+   "note": 81,
+   "tension": 0.6,
+   "e": 0.85,
+   "color": "steel",
+   "pass": true
+  }
+ ],
+ "bounds": [
+  0,
+  0,
+  1200,
+  800
+ ],
+ "fit": [
+  0,
+  0,
+  1200,
+  800
+ ],
+ "balls": 3,
+ "minBalls": 0,
+ "beat": {
+  "on": true,
+  "bpm": 120,
+  "bar": 4,
+  "sub": 4,
+  "from": "D1"
+ }
+}

@@ -7,17 +7,28 @@
 //
 //   node test/scene.mjs
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { World, DT, G, BALL_R } from '../js/engine.js';
 import { makeLayout } from '../js/layout.js';
 import {
   compile, fromLayout, PRESETS, CATALOG, CORE_COMPONENTS,
-  newPart, newKit, movePart, flipPart, duplicatePart, canFlip, TYPES, deserialize,
+  newPart, newKit, movePart, flipPart, duplicatePart, canFlip, TYPES, deserialize, serialize,
+  validateScene, SCENE_VERSION,
   leverCheck, isReal, rotorAt, strikeHead, migrate, remount,
   mountSockets, packComponent, instantiateComponent, flipTrackSide, isTrackSideFlipped,
   tabOf, eventPart, fxDefault,
 } from '../js/scene.js';
 import { Sound } from '../js/audio.js';
 import { beatLines, soundRef } from '../js/beat.js';
+import {
+  createStore, migrateLegacy, listMachines, loadMachine, saveMachine,
+  renameMachine, duplicateMachine, deleteMachine, restoreMachine,
+  encodeShare, decodeShare, LIB_KEY, ITEM_PREFIX, LEGACY_KEY,
+} from '../js/storage.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
@@ -947,6 +958,158 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   const [, sign, wheel] = ds, h = TYPES.deco_plaque.handles(sign)[0], hw = TYPES.deco_wheel.handles(wheel)[0];
   TYPES.deco_plaque.drag(sign, h.key, sign.x + 100, sign.y + 30); TYPES.deco_wheel.drag(wheel, hw.key, wheel.x + 80, wheel.y);
   ok(sign.w === 200 && sign.h === 60 && wheel.r === 80, 'dragging the handles resizes the sign (200 × 60) and the wheel (radius 80)');
+}
+
+// ---- 35. M3 task 1: multi-machine library (fixes B2), legacy migration, quota errors
+{
+  const mem = new Map();
+  const writes = [];
+  const fake = {
+    getItem: k => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => { writes.push(k); mem.set(k, String(v)); },
+    removeItem: k => { mem.delete(k); },
+  };
+  const st = createStore(fake);
+
+  // Legacy one-time migration from sf.mine leaves sf.mine untouched
+  const legacy = PRESETS.blank();
+  legacy.name = 'Old Single Slot';
+  newPart(legacy, 'bell', 400, 300);
+  mem.set(LEGACY_KEY, serialize(legacy));
+  const mig = migrateLegacy(st, 1000);
+  ok(mig && mig.ok && mem.get(LEGACY_KEY) === serialize(legacy), 'legacy sf.mine migrates into sf.lib without deleting sf.mine');
+  ok(listMachines(st).length === 1 && listMachines(st)[0].name === 'Old Single Slot', 'migrated machine appears in sf.lib under its own name');
+
+  // B2 steps: build Machine A -> Blank -> build Machine B -> open A (A is untouched, B never wrote A's key!)
+  const machA = PRESETS.blank();
+  machA.name = 'Machine A';
+  newPart(machA, 'drop', 300, 120);
+  newPart(machA, 'bell', 300, 400);
+  const resA = saveMachine(st, machA, { thumb: 'data:image/jpeg;base64,AAA', now: 2000 });
+  ok(resA.ok && !!machA.id, 'Machine A saves to its own stable base-36 slot');
+
+  writes.length = 0;
+  const machB = PRESETS.blank();
+  machB.name = 'Machine B';
+  newPart(machB, 'pad', 500, 420);
+  const resB = saveMachine(st, machB, { now: 3000 });
+  ok(resB.ok && machB.id !== machA.id, 'Blank creates a new machine with a distinct id');
+  ok(!writes.includes(ITEM_PREFIX + machA.id) && writes.includes(ITEM_PREFIX + machB.id), 'saving Machine B never writes to Machine A\'s storage key');
+  const reopenedA = loadMachine(st, machA.id);
+  ok(canon(reopenedA) === canon(machA), 'reopening Machine A returns it exactly as built');
+
+  // Rename, duplicate, delete + undo restore
+  renameMachine(st, machA.id, 'Machine A Renamed', 4000);
+  ok(loadMachine(st, machA.id).name === 'Machine A Renamed' && listMachines(st)[0].name === 'Machine A Renamed', 'renaming updates both machine data and sf.lib');
+  const dup = duplicateMachine(st, machA.id, 5000);
+  ok(dup.ok && dup.id !== machA.id && loadMachine(st, dup.id).name === 'Machine A Renamed copy', 'duplicate creates an independent copy');
+  const del = deleteMachine(st, dup.id);
+  ok(del.ok && !mem.has(ITEM_PREFIX + dup.id), 'delete removes the machine from storage and index');
+  const rest = restoreMachine(st, del.entry, del.raw);
+  ok(rest.ok && loadMachine(st, dup.id).name === 'Machine A Renamed copy', 'undo restore brings a deleted machine back identically');
+
+  // QuotaExceededError is caught and reported rather than swallowed
+  const fullStore = createStore({
+    getItem: () => null,
+    setItem: () => { const err = new Error('Quota exceeded'); err.name = 'QuotaExceededError'; throw err; },
+    removeItem: () => {},
+  });
+  const qRes = saveMachine(fullStore, PRESETS.blank());
+  ok(!qRes.ok && qRes.quota === true, 'QuotaExceededError is caught and reported as quota: true');
+}
+
+// ---- 36. M3 task 2: URL-hash share links round-trip & hostile input rejection
+{
+  const exampleFiles = [
+    'machines/striker-tune.rhoadswork.json',
+    'machines/flipper-pinball.rhoadswork.json',
+    'machines/portal-loop.rhoadswork.json',
+    'machines/scale-strings.rhoadswork.json',
+  ];
+  const shipped = [PRESETS.summer(), ...exampleFiles.map(f => deserialize(fs.readFileSync(path.join(ROOT, f), 'utf8')))];
+  let allSame = true;
+  for (const sc of shipped) {
+    const enc = await encodeShare(sc);
+    const dec = await decodeShare(enc.hash);
+    if (canon(dec) !== canon(sc)) allSame = false;
+  }
+  ok(allSame, `share links round-trip all ${shipped.length} shipped machines identically`);
+
+  // Hostile payload with XSS part name round-trips safely as raw text
+  const xssScene = PRESETS.blank();
+  xssScene.name = '<img src=x onerror=alert(1)>';
+  const d = newPart(xssScene, 'drop', 400, 100);
+  d.name = '<img src=x onerror=alert(1)>';
+  const xssEnc = await encodeShare(xssScene);
+  const xssDec = await decodeShare(xssEnc.hash);
+  ok(xssDec.parts[0].name === '<img src=x onerror=alert(1)>', 'share link preserves hostile part name as plain string data');
+
+  // Hostile caps: > 2000 parts, non-finite numbers, oversized text
+  let caughtTooMany = false;
+  try { deserialize(JSON.stringify({ v: 2, parts: Array.from({ length: 2001 }, (_, i) => ({ id: 'B' + i, type: 'bell', x: 100, y: 100, r: 15, note: 72 })) })); }
+  catch (e) { caughtTooMany = /too many parts/i.test(e.message); }
+  ok(caughtTooMany, 'deserialize rejects machines with more than 2,000 parts');
+
+  let caughtNonFinite = false;
+  try { validateScene({ v: 2, parts: [{ id: 'B1', type: 'bell', x: NaN, y: 100, r: 15 }] }); }
+  catch { caughtNonFinite = true; }
+  ok(caughtNonFinite, 'validateScene rejects non-finite numbers');
+}
+
+// ---- 37. M3 task 3: shipped examples run 3 minutes headless with 0 lost balls & real sound events
+{
+  const examples = [
+    { file: 'machines/striker-tune.rhoadswork.json', check: (ev, w) => new Set(ev.filter(e => e.note != null).map(e => e.note)).size >= 4 },
+    { file: 'machines/flipper-pinball.rhoadswork.json', check: ev => ev.filter(e => e.type === 'hit').length >= 50 },
+    { file: 'machines/portal-loop.rhoadswork.json', check: (ev, w) => Object.keys(w.stats.routes).some(k => k.startsWith('portal:')) },
+    { file: 'machines/scale-strings.rhoadswork.json', check: ev => new Set(ev.filter(e => e.note != null).map(e => e.note)).size >= 6 },
+  ];
+  for (const ex of examples) {
+    const sc = deserialize(fs.readFileSync(path.join(ROOT, ex.file), 'utf8'));
+    const lay = compile(sc);
+    const w = new World(lay, { seed: 7 });
+    w.populate(sc.balls || 0);
+    const startN = w.balls.length;
+    let bad = 0, sounds = 0;
+    const sampleEv = [];
+    for (let t = 0; t < 180 / DT; t++) {
+      w.step(DT);
+      for (const e of w.events) {
+        if (e.type === 'hit' || e.type === 'pluck' || e.type === 'strike') sounds++;
+        if (sampleEv.length < 4000) sampleEv.push(e);
+      }
+      w.events.length = 0;
+      for (const b of w.balls) if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) bad++;
+    }
+    ok(bad === 0 && w.balls.length === startN && sounds > 20 && ex.check(sampleEv, w),
+      `example ${path.basename(ex.file)}: 3 min headless, ${startN} balls intact, ${sounds} sounds`);
+  }
+}
+
+// ---- 38. M3 task 4: bad & old files, v1 retired-forms fixture
+{
+  const fixturePath = path.join(ROOT, 'test/fixtures/v1-retired-forms.rhoadswork.json');
+  const fix = deserialize(fs.readFileSync(fixturePath, 'utf8'));
+  ok(fix.v === SCENE_VERSION, `v1 retired-forms fixture upgrades cleanly to v${SCENE_VERSION}`);
+  const w = new World(compile(fix), { seed: 9 });
+  w.populate(fix.balls || 4);
+  const startN = w.balls.length;
+  let bad = 0;
+  for (let t = 0; t < 30 / DT; t++) {
+    w.step(DT); w.events.length = 0;
+    for (const b of w.balls) if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) bad++;
+  }
+  ok(bad === 0 && w.balls.length === startN, 'v1 retired-forms fixture compiles and runs 30 s cleanly');
+
+  const expectErr = (input, expected, label) => {
+    let msg = '';
+    try { deserialize(input); } catch (e) { msg = e.message; }
+    ok(msg === expected, `${label}: "${msg}"`);
+  };
+  expectErr('{"v":99,"parts":[]}', 'This machine was made by a newer version of the Studio', 'newer schema version message');
+  expectErr('not json', "This file isn't a machine", 'bad JSON message');
+  expectErr('{}', "This file isn't a machine", 'missing parts message');
+  expectErr('{"v":2,"parts":[{"id":"R1","type":"rocket"}]}', "This machine uses a part this version doesn't have: rocket", 'unknown part type message');
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nPASS');
