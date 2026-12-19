@@ -1141,11 +1141,11 @@ export class Editor {
         row.querySelector('button').onclick = play;
       } else if (fd.kind === 'color') {
         const v = fd.get(p);
-        const custom = v && !SWATCHES.includes(v);
+        const hex = typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : null;
         row.innerHTML = `<label>${esc(fd.label)}</label><div class="swatches">
           <button class="def" data-c="" aria-pressed="${!v}">Default</button>
           ${SWATCHES.map(c => `<button data-c="${c}" style="--c:${c}" aria-label="${c}" aria-pressed="${c === v}"></button>`).join('')}
-          <input type="color" value="${custom ? v : v || '#ff5722'}" aria-label="Any colour" title="Any colour"></div>${fd.hint ? `<small class="hint">${esc(fd.hint)}</small>` : ''}`;
+          <input type="color" value="${hex || '#ff5722'}" aria-label="Any colour" title="Any colour"></div>${fd.hint ? `<small class="hint">${esc(fd.hint)}</small>` : ''}`;
         for (const b of row.querySelectorAll('button[data-c]')) b.onclick = () => { fd.set(this.part(), b.dataset.c || null); this.changed(true); };
         const inp = row.querySelector('input');
         inp.oninput = () => { fd.set(this.part(), inp.value); this.app.markDirty(); };

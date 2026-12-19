@@ -36,7 +36,7 @@ Release checks for v1:
 | # | Finding | State |
 |---|---|---|
 | B1 | **Decorations couldn't be selected.** They never registered with the compiled machine, so a click found nothing and they couldn't be moved. | Fixed here: every part now registers. The sign and the wheel also gained resize handles, and all three take any colour. Not live yet. |
-| B2 | **One save slot, overwritten by any edit.** Build machine A, start a Blank canvas, add one part: machine A is gone unless it was exported. Editing Summer Fantasy overwrites it too. | **Open, P0.** See M3. |
+| B2 | **One save slot, overwritten by any edit.** Build machine A, start a Blank canvas, add one part: machine A is gone unless it was exported. Editing Summer Fantasy overwrites it too. | **Fixed (M3).** Each machine gets its own slot (`sf.lib` + `sf.m.<id>`). |
 | B3 | A portal never drew its entry ripple (the event says `x1`, the renderer read `x`). | Fixed here. Not live yet. |
 | B4 | README still describes `render.js` and the Gallery look, both removed. MECHANISMS.md quotes line numbers that have moved. | Open, S |
 | B5 | The track type "Hook" shares its name with the lever's hook end. | Open, S |
@@ -118,14 +118,14 @@ B1 and B3 above, with their tests.
 | A first-run walkthrough: place a drop, a track, a bell, press Play | M |
 | Check that every inspector change can be undone | S |
 
-### M3. Never lose a machine, and share it (P0)
+### M3. Never lose a machine, and share it (P0 — Done)
 
 | Item | Size |
 |---|---|
-| **Many saved machines**, each with a name and thumbnail; autosave writes to the open machine's own slot, never over another (B2) | M |
-| Share link: the machine compressed into the URL; it opens running, with a Remix button. Over the length limit, fall back to the file. | M |
-| Showcase: Summer Fantasy plus four small demos (a striker-and-bell tune, flipper pinball, a portal loop, a run of strings on the beat grid) | M |
-| Bad or old save files: a clear message, and a test for every schema version | S |
+| **Many saved machines** (Done): each with a name and thumbnail; autosave writes to the open machine's own slot, never over another (B2) | M |
+| Share link (Done): the machine compressed into the URL (`#m=`); it opens running, with a Remix button. Over 8,000 chars, falls back to file export. | M |
+| Showcase (Done): Summer Fantasy plus four small demos (`machines/`: striker-tune, flipper-pinball, portal-loop, scale-strings) | M |
+| Bad or old save files (Done): plain error messages, schema v2 migration, and v1 retired-forms fixture | S |
 
 ### M4. Make music on purpose (P0: it's the point)
 

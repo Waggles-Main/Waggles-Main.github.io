@@ -1,0 +1,196 @@
+{
+ "v": 2,
+ "name": "Striker Tune",
+ "origin": "blank",
+ "parts": [
+  {
+   "id": "D1",
+   "type": "drop",
+   "x": 320,
+   "y": 60,
+   "every": 2.4
+  },
+  {
+   "type": "lever",
+   "x": 235,
+   "y": 200,
+   "size": 1,
+   "min": -16,
+   "max": 28,
+   "damp": 0.55,
+   "e": 0.22,
+   "arms": [
+    {
+     "angle": 22,
+     "len": 105,
+     "end": "hook",
+     "weight": 0.2,
+     "r": 10,
+     "solid": true
+    },
+    {
+     "angle": -130,
+     "len": 95,
+     "end": "striker",
+     "weight": 0.35,
+     "r": 10,
+     "solid": true
+    },
+    {
+     "angle": 175,
+     "len": 55,
+     "end": "weight",
+     "weight": 0.75,
+     "r": 10,
+     "solid": false
+    }
+   ],
+   "id": "L1"
+  },
+  {
+   "type": "bell",
+   "style": "bell",
+   "x": 140,
+   "y": 171,
+   "r": 18,
+   "note": 72,
+   "id": "B1"
+  },
+  {
+   "id": "T1",
+   "type": "track",
+   "color": "white",
+   "pts": [
+    [
+     280,
+     320
+    ],
+    [
+     560,
+     360
+    ]
+   ],
+   "start": {
+    "type": "auto"
+   },
+   "end": {
+    "type": "auto"
+   },
+   "autoPosts": true,
+   "opt": {
+    "capture": 600
+   }
+  },
+  {
+   "type": "lever",
+   "x": 575,
+   "y": 445,
+   "size": 1,
+   "min": -16,
+   "max": 28,
+   "damp": 0.55,
+   "e": 0.22,
+   "arms": [
+    {
+     "angle": 22,
+     "len": 105,
+     "end": "hook",
+     "weight": 0.2,
+     "r": 10,
+     "solid": true
+    },
+    {
+     "angle": -130,
+     "len": 95,
+     "end": "striker",
+     "weight": 0.35,
+     "r": 10,
+     "solid": true
+    },
+    {
+     "angle": 175,
+     "len": 55,
+     "end": "weight",
+     "weight": 0.75,
+     "r": 10,
+     "solid": false
+    }
+   ],
+   "id": "L2"
+  },
+  {
+   "type": "bell",
+   "style": "bell",
+   "x": 480,
+   "y": 416,
+   "r": 18,
+   "note": 76,
+   "id": "B2"
+  },
+  {
+   "id": "T2",
+   "type": "track",
+   "color": "white",
+   "pts": [
+    [
+     615,
+     560
+    ],
+    [
+     835,
+     595
+    ]
+   ],
+   "start": {
+    "type": "auto"
+   },
+   "end": {
+    "type": "auto"
+   },
+   "autoPosts": true,
+   "opt": {
+    "capture": 600
+   }
+  },
+  {
+   "id": "B3",
+   "type": "bell",
+   "x": 905,
+   "y": 635,
+   "r": 20,
+   "style": "bell",
+   "note": 79,
+   "ding": true,
+   "e": 0.5,
+   "kick": 0,
+   "color": "teal"
+  },
+  {
+   "id": "B4",
+   "type": "bell",
+   "x": 790,
+   "y": 725,
+   "r": 20,
+   "style": "bell",
+   "note": 81,
+   "ding": true,
+   "e": 0.5,
+   "kick": 0,
+   "color": "teal"
+  }
+ ],
+ "bounds": [
+  0,
+  0,
+  1200,
+  800
+ ],
+ "fit": [
+  0,
+  0,
+  1200,
+  800
+ ],
+ "balls": 3,
+ "minBalls": 0
+}

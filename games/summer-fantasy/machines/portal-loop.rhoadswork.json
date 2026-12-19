@@ -1,0 +1,185 @@
+{
+ "v": 2,
+ "name": "Portal Loop",
+ "origin": "blank",
+ "parts": [
+  {
+   "id": "BL1",
+   "type": "ball",
+   "x": 598,
+   "y": 200,
+   "tint": "auto",
+   "name": "Loop ball 1"
+  },
+  {
+   "id": "BL2",
+   "type": "ball",
+   "x": 602,
+   "y": 410,
+   "tint": "auto",
+   "name": "Loop ball 2"
+  },
+  {
+   "id": "PT1",
+   "type": "portal",
+   "x": 600,
+   "y": 685,
+   "r": 32,
+   "angle": -90,
+   "channel": 1,
+   "role": "in",
+   "boost": 1
+  },
+  {
+   "id": "PT2",
+   "type": "portal",
+   "x": 600,
+   "y": 120,
+   "r": 28,
+   "angle": 90,
+   "channel": 1,
+   "role": "out",
+   "boost": 0.55
+  },
+  {
+   "id": "GS1",
+   "type": "string",
+   "pts": [
+    [
+     510,
+     265
+    ],
+    [
+     690,
+     265
+    ]
+   ],
+   "note": 72,
+   "tension": 0.6,
+   "e": 0.85,
+   "color": "steel",
+   "pass": true
+  },
+  {
+   "id": "GS2",
+   "type": "string",
+   "pts": [
+    [
+     510,
+     370
+    ],
+    [
+     690,
+     370
+    ]
+   ],
+   "note": 76,
+   "tension": 0.6,
+   "e": 0.85,
+   "color": "steel",
+   "pass": true
+  },
+  {
+   "id": "GS3",
+   "type": "string",
+   "pts": [
+    [
+     510,
+     475
+    ],
+    [
+     690,
+     475
+    ]
+   ],
+   "note": 79,
+   "tension": 0.6,
+   "e": 0.85,
+   "color": "steel",
+   "pass": true
+  },
+  {
+   "id": "GS4",
+   "type": "string",
+   "pts": [
+    [
+     510,
+     580
+    ],
+    [
+     690,
+     580
+    ]
+   ],
+   "note": 84,
+   "tension": 0.6,
+   "e": 0.85,
+   "color": "steel",
+   "pass": true
+  },
+  {
+   "id": "T1",
+   "type": "track",
+   "color": "white",
+   "pts": [
+    [
+     460,
+     620
+    ],
+    [
+     568,
+     680
+    ]
+   ],
+   "start": {
+    "type": "auto"
+   },
+   "end": {
+    "type": "auto"
+   },
+   "autoPosts": true,
+   "opt": {
+    "capture": 600
+   }
+  },
+  {
+   "id": "T2",
+   "type": "track",
+   "color": "white",
+   "pts": [
+    [
+     740,
+     620
+    ],
+    [
+     632,
+     680
+    ]
+   ],
+   "start": {
+    "type": "auto"
+   },
+   "end": {
+    "type": "auto"
+   },
+   "autoPosts": true,
+   "opt": {
+    "capture": 600
+   }
+  }
+ ],
+ "bounds": [
+  0,
+  0,
+  1200,
+  800
+ ],
+ "fit": [
+  0,
+  0,
+  1200,
+  800
+ ],
+ "balls": 0,
+ "minBalls": 0
+}

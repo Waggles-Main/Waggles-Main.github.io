@@ -4,18 +4,20 @@
 import { World, BALL_R, DT } from './engine.js';
 import { StudioRenderer } from './studio.js';
 import { Sound } from './audio.js';
-import { compile, PRESETS, deserialize, rotorAt, isReal, eventPart } from './scene.js';
+import { compile, PRESETS, deserialize, serialize, rotorAt, isReal, eventPart } from './scene.js';
 import { beatOf, beatLines, beatSource } from './beat.js';
 import { Editor } from './editor.js';
+import {
+  createStore, makeId, migrateLegacy, listMachines, loadMachine, saveMachine,
+  renameMachine, duplicateMachine, deleteMachine, restoreMachine,
+  canShareLinks, encodeShare, decodeShare, SHARE_PREFIX,
+} from './storage.js';
 
 const q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
-const store = {
-  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
-};
+const store = createStore();
+migrateLegacy(store);
 
-const SF_PARTS = JSON.stringify(PRESETS.summer().parts);
 const MAX_BALLS = 40;
 const sound = new Sound();
 
@@ -27,13 +29,13 @@ const app = {
   playing: true, speed: 1,
   follow: null, held: null,
   dirty: false,
+  shared: false,
   store,
 };
 const view = { s: 1, cx: 600, cy: 400, W: 1, H: 1, dpr: 1, busy: false };
 app.view = view;
 
 const forCompile = s => (s.hideFrame ? { ...s, parts: s.parts.filter(p => p.type !== 'frame') } : s);
-const pristine = () => !app.scene.hideFrame && JSON.stringify(app.scene.parts) === SF_PARTS;
 const minBalls = () => app.scene.minBalls ?? 0;
 
 function makeRenderer() {
@@ -138,10 +140,95 @@ function reset() {
 app.reset = reset;
 
 app.markDirty = () => { app.dirty = true; };
+
+// ---- per-machine debounced autosave (fixes B2) + 192x128 JPEG thumbnails
+let saveTimer = 0;
+let pendingSave = false;
+const thumbAt = new Map();
+let thumbCanvas = null;
+
+function captureThumb(id, force = false) {
+  const now = Date.now();
+  if (!force && id && now - (thumbAt.get(id) || 0) < 10000) return undefined;
+  const src = $('c');
+  if (!src || !src.width || !src.height) return undefined;
+  try {
+    if (!thumbCanvas) {
+      thumbCanvas = document.createElement('canvas');
+      thumbCanvas.width = 192;
+      thumbCanvas.height = 128;
+    }
+    const tctx = thumbCanvas.getContext('2d');
+    tctx.fillStyle = '#f4f3ef';
+    tctx.fillRect(0, 0, 192, 128);
+    const scale = Math.min(192 / src.width, 128 / src.height);
+    const dw = src.width * scale, dh = src.height * scale;
+    tctx.drawImage(src, (192 - dw) / 2, (128 - dh) / 2, dw, dh);
+    const url = thumbCanvas.toDataURL('image/jpeg', 0.7);
+    if (id) thumbAt.set(id, now);
+    return url;
+  } catch {
+    return undefined;
+  }
+}
+
+function reportSaveError(res) {
+  if (res && !res.ok && res.quota) {
+    toast('Storage is full: export or delete a machine');
+    return true;
+  }
+  return false;
+}
+
+function flushSave({ forceThumb = false } = {}) {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (!pendingSave || !app.scene || app.shared) return;
+  pendingSave = false;
+  if (app.scene.parts.length === 0 && !app.scene.id) return;
+  const thumb = captureThumb(app.scene.id, forceThumb);
+  const res = saveMachine(store, app.scene, { thumb });
+  if (res.ok && thumb && res.id) thumbAt.set(res.id, Date.now());
+  reportSaveError(res);
+  syncMenu();
+}
+
+function clearShareBar() {
+  app.shared = false;
+  $('share-bar').hidden = true;
+  if (location.hash.startsWith(SHARE_PREFIX)) {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch { /* ignore */ }
+  }
+}
+
 app.saved = () => {
-  if (!pristine() && app.scene.parts.length > 0) store.set('sf.mine', JSON.stringify(app.scene));
+  if (!app.scene) return;
+  // editing a shared machine forks it into My machines
+  if (app.shared) {
+    app.scene.id = makeId();
+    clearShareBar();
+  }
+  // editing untouched Summer Fantasy forks a new copy so the preset is never overwritten
+  if (app.scene.origin === 'summer' && !app.scene.id) {
+    app.scene.id = makeId();
+    if (!app.scene.name || app.scene.name === 'Summer Fantasy') {
+      app.scene.name = 'Summer Fantasy copy';
+      $('name').textContent = app.scene.name;
+      $('m-name').value = app.scene.name;
+      document.title = `${app.scene.name} — Daddy Waggles`;
+    }
+    toast(`Saved as "${app.scene.name}"`);
+  }
+  if (app.scene.parts.length === 0 && !app.scene.id) { syncMenu(); return; }
+  if (!app.scene.id) app.scene.id = makeId();
+  pendingSave = true;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => flushSave(), 800);
   syncMenu();
 };
+app.flushSave = flushSave;
+addEventListener('pagehide', () => flushSave());
+document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
 
 // ---------------------------------------------------------------- view
 
@@ -531,6 +618,255 @@ $('i-dup').onclick = () => editor.duplicate();
 $('i-flip').onclick = () => editor.flip();
 $('i-del').onclick = () => editor.remove();
 
+const EXAMPLES = [
+  {
+    id: 'summer',
+    name: 'Summer Fantasy',
+    blurb: 'George Rhoads tribute with chain lift, spirals, harp, levers, bells and chime.',
+    tag: 'Showcase',
+    preset: true,
+  },
+  {
+    id: 'striker-tune',
+    file: 'machines/striker-tune.rhoadswork.json',
+    name: 'Striker Tune',
+    blurb: 'Balanced striker levers ringing four tuned bells in an original looping figure.',
+    tag: 'Levers',
+  },
+  {
+    id: 'flipper-pinball',
+    file: 'machines/flipper-pinball.rhoadswork.json',
+    name: 'Flipper Pinball',
+    blurb: 'Two key flippers (Z and /), bouncy ring bumpers, and a continuous ball drop.',
+    tag: 'Pinball',
+  },
+  {
+    id: 'portal-loop',
+    file: 'machines/portal-loop.rhoadswork.json',
+    name: 'Portal Loop',
+    blurb: 'Balls fall through bells and strings into a portal pair and cycle round again.',
+    tag: 'Portals',
+  },
+  {
+    id: 'scale-strings',
+    file: 'machines/scale-strings.rhoadswork.json',
+    name: 'Scale on the Beat',
+    blurb: 'Pass-through strings spaced on the 120 BPM beat grid playing an ascending scale.',
+    tag: 'Beat grid',
+  },
+];
+
+function formatTime(ts) {
+  if (!ts) return 'Saved';
+  const diff = Math.max(0, Date.now() - ts);
+  if (diff < 60000) return 'Just now';
+  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
+  try { return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
+  catch { return 'Saved'; }
+}
+
+function downloadScene(scene) {
+  const name = (scene.name || 'machine').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'machine';
+  const blob = new Blob([JSON.stringify(scene, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `${name}.rhoadswork.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function renderLibrary() {
+  const grid = $('lib-grid');
+  grid.innerHTML = '';
+  const items = listMachines(store);
+  if (!items.length) {
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = 'No saved machines yet. Build something and it saves here automatically.';
+    grid.appendChild(p);
+    return;
+  }
+  const openId = app.scene && app.scene.id;
+  for (const item of items) {
+    const card = document.createElement('div');
+    card.className = 'mcard' + (openId === item.id ? ' current' : '');
+
+    const thumbBox = document.createElement('div');
+    thumbBox.className = 'mthumb';
+    if (item.thumb && typeof item.thumb === 'string' && item.thumb.startsWith('data:image/')) {
+      const img = document.createElement('img');
+      img.src = item.thumb;
+      img.alt = item.name || 'Machine preview';
+      thumbBox.appendChild(img);
+    } else {
+      const empty = document.createElement('span');
+      empty.className = 'mthumb-empty';
+      empty.textContent = 'No preview yet';
+      thumbBox.appendChild(empty);
+    }
+    if (openId === item.id) {
+      const badge = document.createElement('span');
+      badge.className = 'mbadge';
+      badge.textContent = 'Open';
+      thumbBox.appendChild(badge);
+    }
+    const openThis = () => {
+      try {
+        const s = loadMachine(store, item.id);
+        startFrom(s, `Opened ${s.name || 'My machine'}`);
+      } catch (err) {
+        toast((err && err.message) || 'Could not open that saved machine');
+      }
+    };
+    thumbBox.onclick = openThis;
+    card.appendChild(thumbBox);
+
+    const meta = document.createElement('div');
+    meta.className = 'mmeta';
+    const titleEl = document.createElement('b');
+    titleEl.textContent = item.name || 'My machine';
+    const subEl = document.createElement('small');
+    subEl.textContent = 'Edited ' + formatTime(item.updated);
+    meta.append(titleEl, subEl);
+    card.appendChild(meta);
+
+    const acts = document.createElement('div');
+    acts.className = 'macts';
+
+    const btnOpen = document.createElement('button');
+    btnOpen.className = 'open-btn';
+    btnOpen.textContent = 'Open';
+    btnOpen.onclick = openThis;
+
+    const btnRen = document.createElement('button');
+    btnRen.textContent = 'Rename';
+    btnRen.onclick = () => {
+      meta.innerHTML = '';
+      const row = document.createElement('div');
+      row.className = 'mrename';
+      const inp = document.createElement('input');
+      inp.maxLength = 48;
+      inp.value = item.name || 'My machine';
+      const saveBtn = document.createElement('button');
+      saveBtn.textContent = 'Save';
+      const commitRename = () => {
+        const nextName = inp.value.trim().slice(0, 48) || 'My machine';
+        const res = renameMachine(store, item.id, nextName);
+        if (!reportSaveError(res)) {
+          if (app.scene && app.scene.id === item.id) {
+            app.scene.name = nextName;
+            $('name').textContent = nextName;
+            $('m-name').value = nextName;
+            document.title = `${nextName} — Daddy Waggles`;
+          }
+          toast(`Renamed to "${nextName}"`);
+        }
+        renderLibrary();
+      };
+      saveBtn.onclick = commitRename;
+      inp.onkeydown = e => {
+        if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
+        else if (e.key === 'Escape') { e.preventDefault(); renderLibrary(); }
+      };
+      row.append(inp, saveBtn);
+      meta.appendChild(row);
+      inp.focus(); inp.select();
+    };
+
+    const btnDup = document.createElement('button');
+    btnDup.textContent = 'Duplicate';
+    btnDup.onclick = () => {
+      try {
+        const res = duplicateMachine(store, item.id);
+        if (!reportSaveError(res)) toast(`Duplicated "${item.name || 'My machine'}"`);
+        renderLibrary();
+        syncMenu();
+      } catch (err) {
+        toast((err && err.message) || 'Could not duplicate machine');
+      }
+    };
+
+    const btnExp = document.createElement('button');
+    btnExp.textContent = 'Export';
+    btnExp.onclick = () => {
+      try {
+        const s = loadMachine(store, item.id);
+        downloadScene(s);
+        toast('Saved to your downloads');
+      } catch {
+        toast('Could not export that machine');
+      }
+    };
+
+    const btnDel = document.createElement('button');
+    btnDel.className = 'danger';
+    btnDel.textContent = 'Delete';
+    btnDel.onclick = () => {
+      const removed = deleteMachine(store, item.id);
+      if (app.scene && app.scene.id === item.id) {
+        delete app.scene.id;
+        pendingSave = false;
+        clearTimeout(saveTimer);
+      }
+      renderLibrary();
+      syncMenu();
+      toast(`Deleted "${item.name || 'My machine'}"`, 'Undo', () => {
+        const r = restoreMachine(store, removed.entry, removed.raw);
+        if (!reportSaveError(r)) {
+          renderLibrary();
+          syncMenu();
+          toast(`Restored "${item.name || 'My machine'}"`);
+        }
+      });
+    };
+
+    acts.append(btnOpen, btnRen, btnDup, btnExp, btnDel);
+    card.appendChild(acts);
+    grid.appendChild(card);
+  }
+}
+
+function renderExamples() {
+  const grid = $('ex-grid');
+  grid.innerHTML = '';
+  for (const ex of EXAMPLES) {
+    const btn = document.createElement('button');
+    btn.className = 'excard';
+    const txt = document.createElement('span');
+    txt.className = 'extxt';
+    const title = document.createElement('b');
+    title.textContent = ex.name;
+    const desc = document.createElement('small');
+    desc.textContent = ex.blurb;
+    txt.append(title, desc);
+    const tag = document.createElement('span');
+    tag.className = 'extag';
+    tag.textContent = ex.tag;
+    btn.append(txt, tag);
+    btn.onclick = async () => {
+      if (ex.preset) {
+        startFrom(PRESETS.summer(), 'Summer Fantasy, as built');
+        setMode('play');
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const res = await fetch(ex.file);
+        if (!res.ok) throw new Error('Could not load example');
+        const scene = deserialize(await res.text());
+        delete scene.id; // examples open fresh and only save on edit
+        startFrom(scene, `Opened ${scene.name || ex.name}`);
+        setMode('play');
+      } catch (err) {
+        toast((err && err.message) || 'Could not open example');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    grid.appendChild(btn);
+  }
+}
+
 function syncMenu() {
   if (!app.scene) return;
   const hasFrame = app.scene.parts.some(p => p.type === 'frame');
@@ -544,8 +880,8 @@ function syncMenu() {
     : 'Tracks catch hard and guide every ball, the whisks pull to the middle, a stuck ball gets a nudge. How Summer Fantasy runs, so it never jams.';
   $('phys').setAttribute('aria-pressed', String(real));
   $('phys-t').textContent = real ? 'Real' : 'Tuned';
-  const mine = store.get('sf.mine');
-  $('m-mine').disabled = !mine;
+  const count = listMachines(store).length;
+  $('m-lib').textContent = count ? `My machines (${count})` : 'My machines';
   $('m-name').value = app.scene.name || '';
 }
 for (const b of document.querySelectorAll('#m-frame button')) b.onclick = () => {
@@ -567,8 +903,23 @@ function syncBeat() {
   for (const b of document.querySelectorAll('#m-sub button')) b.setAttribute('aria-pressed', String(+b.dataset.v === B.sub));
   if (document.activeElement !== $('m-bpm')) $('m-bpm').value = B.bpm;
   const srcs = app.scene.parts.filter(p => p.type === 'drop' || p.type === 'ball');
-  $('m-from').innerHTML = srcs.map(p => `<option value="${p.id}" ${src && src.id === p.id ? 'selected' : ''}>${p.name || (p.type === 'drop' ? 'Ball drop ' : 'Ball ') + p.id.replace(/^\D+/, '')}</option>`).join('') || '<option value="">No drop yet</option>';
-  $('m-from').disabled = !srcs.length;
+  const sel = $('m-from');
+  sel.textContent = '';
+  if (!srcs.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'No drop yet';
+    sel.appendChild(opt);
+  } else {
+    for (const p of srcs) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.selected = !!(src && src.id === p.id);
+      opt.textContent = p.name || (p.type === 'drop' ? 'Ball drop ' : 'Ball ') + String(p.id).replace(/^\D+/, '');
+      sel.appendChild(opt);
+    }
+  }
+  sel.disabled = !srcs.length;
   $('m-every').disabled = !src || src.type !== 'drop';
   const bar = (60 / B.bpm) * B.bar;
   $('m-beat-note').textContent = !src
@@ -605,26 +956,65 @@ $('m-name').onchange = e => {
   editor.commit();
 };
 
-function startFrom(scene, msg) {
-  const cur = JSON.stringify(app.scene);
-  if (!pristine() && app.scene.parts.length > 0 && store.get('sf.mine') !== cur) store.set('sf.mine', cur);
+function startFrom(scene, msg, { shared = false } = {}) {
+  flushSave({ forceThumb: true });
+  if (!shared) clearShareBar();
   load(scene, { balls: scene.origin === 'summer' ? 24 : scene.balls });
+  app.shared = shared;
+  if (shared) {
+    $('share-name').textContent = scene.name || 'Shared machine';
+    $('share-bar').hidden = false;
+  }
   app.closeSheets();
   if (msg) toast(msg);
 }
+
+$('m-lib').onclick = () => { flushSave({ forceThumb: true }); renderLibrary(); app.openSheet('sheet-library'); };
+$('m-examples').onclick = () => { renderExamples(); app.openSheet('sheet-examples'); };
 $('m-summer').onclick = () => { startFrom(PRESETS.summer(), 'Summer Fantasy, as built'); setMode('play'); };
 $('m-blank').onclick = () => { startFrom(PRESETS.blank(), 'Blank canvas. Open + Parts to start building.'); setMode('build'); };
-$('m-mine').onclick = () => {
-  try { startFrom(deserialize(store.get('sf.mine')), 'Your last machine'); }
-  catch { toast('Could not open your saved machine'); }
+
+$('share-remix').onclick = () => {
+  if (!app.scene) return;
+  app.scene.id = makeId();
+  clearShareBar();
+  const thumb = captureThumb(app.scene.id, true);
+  const res = saveMachine(store, app.scene, { thumb });
+  if (!reportSaveError(res)) toast(`Saved "${app.scene.name || 'My machine'}" to My machines`);
+  setMode('build');
+  syncMenu();
 };
+$('share-close').onclick = () => {
+  $('share-bar').hidden = true;
+};
+
+$('m-share').onclick = async () => {
+  if (!canShareLinks()) {
+    toast("This browser can't make share links — use Save as file instead");
+    return;
+  }
+  try {
+    const res = await encodeShare(app.scene);
+    if (res.tooLong) {
+      toast('This machine is too big for a link, so it was saved as a file instead');
+      downloadScene(app.scene);
+      return;
+    }
+    const url = location.origin + location.pathname + res.hash;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(url);
+      toast('Share link copied');
+    } else {
+      history.replaceState(null, '', res.hash);
+      toast('Share link is in the address bar');
+    }
+  } catch (err) {
+    toast((err && err.message) || 'Could not create share link');
+  }
+};
+
 $('m-export').onclick = () => {
-  const name = (app.scene.name || 'machine').replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'machine';
-  const blob = new Blob([JSON.stringify(app.scene, null, 1)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = `${name}.rhoadswork.json`;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  downloadScene(app.scene);
   toast('Saved to your downloads');
 };
 $('m-import').onclick = () => $('file').click();
@@ -634,9 +1024,32 @@ $('file').onchange = async e => {
   if (f.size > 2e6) { toast('That file is too big to be a machine'); return; }
   try {
     const s = deserialize(await f.text());
+    delete s.id; // imported file gets a fresh slot on first edit so it never overwrites another
     startFrom(s, `Opened ${s.name || f.name}`);
-  } catch (err) { toast('That file is not a machine this can open'); console.warn(err); }
+  } catch (err) { toast((err && err.message) || "This file isn't a machine"); console.warn(err); }
 };
+
+async function openFromHash() {
+  if (!location.hash.startsWith(SHARE_PREFIX)) return false;
+  if (!canShareLinks()) {
+    toast("This browser can't open share links — ask for the saved file instead");
+    return false;
+  }
+  try {
+    const s = await decodeShare(location.hash);
+    delete s.id; // shared machine is never saved until Remix
+    document.body.dataset.mode = 'play';
+    startFrom(s, null, { shared: true });
+    setMode('play');
+    return true;
+  } catch (err) {
+    toast((err && err.message) || "This file isn't a machine");
+    console.warn(err);
+    return false;
+  }
+}
+
+addEventListener('hashchange', () => { openFromHash(); });
 
 // ---------------------------------------------------------------- hint
 
@@ -726,6 +1139,7 @@ Object.assign(view, fitView()); target = null;
 syncSound(); syncPlay();
 if (q.has('play')) setMode('play');
 else if (q.has('build')) setMode('build');
+if (location.hash.startsWith(SHARE_PREFIX)) openFromHash();
 requestAnimationFrame(t => { last = t; frame(t); });
 
 // for poking at it from the console
