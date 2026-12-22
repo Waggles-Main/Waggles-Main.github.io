@@ -8,7 +8,7 @@ import { compile, PRESETS, deserialize, serialize, rotorAt, isReal, eventPart } 
 import { beatOf, beatLines, beatSource } from './beat.js';
 import { Editor } from './editor.js';
 import {
-  createStore, makeId, migrateLegacy, listMachines, loadMachine, saveMachine,
+  createStore, makeId, migrateLegacy, recoverIndex, listMachines, loadMachine, saveMachine,
   renameMachine, duplicateMachine, deleteMachine, restoreMachine,
   canShareLinks, encodeShare, decodeShare, SHARE_PREFIX,
 } from './storage.js';
@@ -17,6 +17,7 @@ const q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
 const store = createStore();
 migrateLegacy(store);
+recoverIndex(store);
 
 const MAX_BALLS = 40;
 const sound = new Sound();
@@ -46,7 +47,7 @@ function makeRenderer() {
 
 // a fresh machine: new world, balls, a short run-in so it opens mid-performance
 function load(scene, { balls, warm } = {}) {
-  app.scene = scene;
+  app.scene = scene; detachedId = null;
   app.layout = compile(forCompile(scene));
   const w = new World(app.layout, { seed: (Math.random() * 1e9) | 0 });
   w.populate(Math.max(minBalls(), Math.min(MAX_BALLS, balls ?? scene.balls ?? 0)));
@@ -155,6 +156,7 @@ app.markDirty = () => { app.dirty = true; };
 // ---- per-machine debounced autosave (fixes B2) + 192x128 JPEG thumbnails
 let saveTimer = 0;
 let pendingSave = false;
+let detachedId = null;   // the open machine's slot, if it was just deleted from the library
 const thumbAt = new Map();
 let thumbCanvas = null;
 
@@ -212,7 +214,14 @@ function clearShareBar() {
   }
 }
 
-app.saved = () => {
+function syncName() {
+  const name = app.scene.name || 'My machine';
+  $('name').textContent = name; $('m-name').value = name;
+  document.title = `${name} — Daddy Waggles`;
+}
+
+// the first edit gives a machine its own save slot
+app.claim = () => {
   if (!app.scene) return;
   // editing a shared machine forks it into My machines
   if (app.shared) {
@@ -224,14 +233,16 @@ app.saved = () => {
     app.scene.id = makeId();
     if (!app.scene.name || app.scene.name === 'Summer Fantasy') {
       app.scene.name = 'Summer Fantasy copy';
-      $('name').textContent = app.scene.name;
-      $('m-name').value = app.scene.name;
-      document.title = `${app.scene.name} — Daddy Waggles`;
     }
     toast(`Saved as "${app.scene.name}"`);
   }
-  if (app.scene.parts.length === 0 && !app.scene.id) { syncMenu(); return; }
-  if (!app.scene.id) app.scene.id = makeId();
+  if (!app.scene.id && app.scene.parts.length) app.scene.id = makeId();
+  detachedId = null;
+};
+app.saved = () => {
+  if (!app.scene) return;
+  syncName();
+  if (!app.scene.id) { syncMenu(); return; }
   pendingSave = true;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => flushSave(), 800);
@@ -799,9 +810,7 @@ function renderLibrary() {
         if (!reportSaveError(res)) {
           if (app.scene && app.scene.id === item.id) {
             app.scene.name = nextName;
-            $('name').textContent = nextName;
-            $('m-name').value = nextName;
-            document.title = `${nextName} — Daddy Waggles`;
+            editor.commit();
           }
           toast(`Renamed to "${nextName}"`);
         }
@@ -849,6 +858,7 @@ function renderLibrary() {
       const removed = deleteMachine(store, item.id);
       if (app.scene && app.scene.id === item.id) {
         delete app.scene.id;
+        detachedId = item.id;
         pendingSave = false;
         clearTimeout(saveTimer);
       }
@@ -857,6 +867,7 @@ function renderLibrary() {
       toast(`Deleted "${item.name || 'My machine'}"`, 'Undo', () => {
         const r = restoreMachine(store, removed.entry, removed.raw);
         if (!reportSaveError(r)) {
+          if (detachedId === item.id) { app.scene.id = item.id; detachedId = null; }
           renderLibrary();
           syncMenu();
           toast(`Restored "${item.name || 'My machine'}"`);
@@ -1197,8 +1208,15 @@ if (fpsBox) fpsBox.hidden = false;
 
 // ---------------------------------------------------------------- loop
 
-let last = performance.now(), fpsT = 0, fpsN = 0;
+let last = performance.now(), fpsT = 0, fpsN = 0, lastErr = '';
+// one bad frame must not stop the ones after it
 function frame(now) {
+  requestAnimationFrame(frame);
+  try { tick(now); } catch (err) {
+    if (String(err) !== lastErr) { lastErr = String(err); console.error(err); }
+  }
+}
+function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (app.dirty) { app.dirty = false; rebuild(); }
   const w = app.world;
@@ -1250,7 +1268,6 @@ function frame(now) {
     fpsN++; fpsT += dt;
     if (fpsT > 0.5) { fpsBox.textContent = Math.round(fpsN / fpsT) + ' fps'; fpsN = 0; fpsT = 0; }
   }
-  requestAnimationFrame(frame);
 }
 
 addEventListener('resize', resize);
@@ -1263,7 +1280,7 @@ if (q.has('summer')) {
   setMode('build');
   const h = $('hint');
   if (h) h.innerHTML = 'Open <b>+ Parts</b> to add parts &middot; Drag empty space to box select &middot; Space or right-drag to pan';
-  if (!q.has('selftest') && !location.hash.startsWith(SHARE_PREFIX) && store.get('sf.tour') !== 'done') tour.start();
+  if (!q.has('selftest') && !location.hash.startsWith(SHARE_PREFIX) && store.get('sf.tour') !== 'done' && !listMachines(store).length) tour.start();
 }
 resize();
 Object.assign(view, fitView()); target = null;

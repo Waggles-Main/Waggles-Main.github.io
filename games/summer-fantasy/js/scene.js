@@ -1429,7 +1429,7 @@ export const TYPES = {
     blurb: 'A paddle that snaps up and bats the ball. Work it with a key (Z for left, / for right) or a tap, or let it fire by itself when a ball lands on it, or on a timer.',
     create: (x, y) => ({ x, y, L: 90, side: 'left', rest: 28, up: 30, strength: 1, hold: 0.2, mode: 'keys', key: 'left', every: 2, color: 'orange' }),
     move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
-    flip(p) { p.side = p.side === 'right' ? 'left' : 'right'; if (p.mode === 'keys') p.key = p.side; },
+    flip(p) { p.side = p.side === 'right' ? 'left' : 'right'; if (p.angle) p.angle = -p.angle; if (p.mode === 'keys') p.key = p.side; },
     anchor: p => [p.x, p.y],
     rotate(p, deg, cx, cy) {
       [p.x, p.y] = rotAbout([p.x, p.y], cx, cy, deg);
@@ -2684,9 +2684,11 @@ export function parseComponent(text) {
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'component';
   return { id: `${slug}_${Date.now().toString(36)}`, name, blurb, core: false, parts: clone(obj.parts) };
 }
+// no real machine comes near this; a crafted link could use it to hang the page
+const MAX_NUMBER = 1e5;
 function hasOnlyFiniteNumbers(v, depth = 0) {
   if (depth > 24) return false;
-  if (typeof v === 'number') return Number.isFinite(v);
+  if (typeof v === 'number') return Number.isFinite(v) && Math.abs(v) <= MAX_NUMBER;
   if (!v || typeof v !== 'object') return true;
   if (Array.isArray(v)) {
     for (let i = 0; i < v.length; i++) if (!hasOnlyFiniteNumbers(v[i], depth + 1)) return false;
@@ -2698,6 +2700,8 @@ function hasOnlyFiniteNumbers(v, depth = 0) {
   }
   return true;
 }
+
+const isHex = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 
 export function validateScene(s) {
   if (!s || typeof s !== 'object' || Array.isArray(s) || !Array.isArray(s.parts)) {
@@ -2721,6 +2725,19 @@ export function validateScene(s) {
     if (!p || typeof p !== 'object' || Array.isArray(p) || typeof p.type !== 'string' || !p.type) {
       throw new Error("This file isn't a machine");
     }
+  }
+  // names are text, and every part has an id of its own
+  if (typeof s.name !== 'string') delete s.name;
+  const good = id => typeof id === 'string' && /^[A-Za-z][\w.:-]{0,39}$/.test(id) && !(id in {});
+  const ids = new Set(s.parts.map(p => p.id).filter(good)), seen = new Set();
+  for (const p of s.parts) {
+    if (typeof p.name !== 'string') delete p.name;
+    // a colour the canvas can't read throws in the middle of a frame
+    for (const k of ['fx', 'voice']) if (p[k] != null && (typeof p[k] !== 'object' || Array.isArray(p[k]))) delete p[k];
+    if (p.fx && p.fx.color != null && !isHex(p.fx.color)) delete p.fx.color;
+    if (p.tint != null && !isHex(p.tint)) delete p.tint;
+    if (!good(p.id) || seen.has(p.id)) { let n = 1; while (ids.has('P' + n)) n++; p.id = 'P' + n; ids.add(p.id); }
+    seen.add(p.id);
   }
   const migrated = migrate(s);
   for (const p of migrated.parts) {

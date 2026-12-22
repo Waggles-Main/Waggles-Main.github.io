@@ -18,12 +18,12 @@ import {
   validateScene, SCENE_VERSION,
   leverCheck, isReal, rotorAt, strikeHead, migrate, remount,
   mountSockets, packComponent, instantiateComponent, parseComponent, flipTrackSide, isTrackSideFlipped,
-  rotatePart, canRotate, partCenter, tabOf, eventPart, fxDefault,
+  rotatePart, canRotate, partCenter, tabOf, eventPart, fxDefault, flipperDef,
 } from '../js/scene.js';
 import { Sound } from '../js/audio.js';
 import { beatLines, soundRef } from '../js/beat.js';
 import {
-  createStore, migrateLegacy, listMachines, loadMachine, saveMachine,
+  createStore, migrateLegacy, recoverIndex, listMachines, loadMachine, saveMachine,
   renameMachine, duplicateMachine, deleteMachine, restoreMachine,
   encodeShare, decodeShare, LIB_KEY, ITEM_PREFIX, LEGACY_KEY,
 } from '../js/storage.js';
@@ -1200,6 +1200,30 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
     try { parseComponent(bad); } catch { rejected++; }
   }
   ok(rejected === 4, 'invalid or unknown-type component files are rejected');
+}
+
+// ---- 42. review fixes: a lost index comes back, crafted machines are made safe, a turned flipper flips
+{
+  const m = new Map();
+  const st = createStore({ getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k), get length() { return m.size; }, key: i => [...m.keys()][i] });
+  for (const name of ['One', 'Two']) { const s = PRESETS.blank(); s.name = name; newKit(s, 'bell', 300, 300); saveMachine(st, s); }
+  m.set('sf.lib', '{damaged');
+  ok(listMachines(st).length === 0 && recoverIndex(st) === 2 && listMachines(st).map(e => e.name).sort().join() === 'One,Two', 'a damaged list of machines is rebuilt from the machines themselves');
+  ok(recoverIndex(st) === 0, 'and finds nothing more to do the next time');
+
+  const odd = deserialize(JSON.stringify({ v: 2, name: { x: 1 }, parts: [
+    { id: 'constructor', type: 'bell', x: 100, y: 100, r: 28, note: 60 }, { id: 7, type: 'pad', x: 300, y: 100, w: 90, style: 'pad' },
+    { id: 'B1', type: 'bell', x: 500, y: 100, r: 28, note: 60, name: ['a'] }, { id: 'B1', type: 'bell', x: 700, y: 100, r: 28, note: 60 }] }));
+  ok(new Set(odd.parts.map(p => p.id)).size === 4 && odd.parts.every(p => /^[A-Z]+\d+$/.test(p.id)) && odd.name === undefined && odd.parts[2].id === 'B1', 'bad, missing and repeated part ids are replaced; good ones are kept');
+  const col = deserialize(JSON.stringify({ v: 2, parts: [{ id: 'B1', type: 'bell', x: 0, y: 0, r: 28, note: 60, fx: { color: 'red;x', glow: true }, voice: 'piano' }, { id: 'B2', type: 'bell', x: 90, y: 0, r: 28, note: 60, fx: { color: '#ff8800' } }] }));
+  ok(!('color' in col.parts[0].fx) && col.parts[0].fx.glow && !col.parts[0].voice && col.parts[1].fx.color === '#ff8800', 'a colour the canvas cannot read is dropped, a good one kept');
+  let huge = false;
+  try { deserialize(JSON.stringify({ v: 2, parts: [{ id: 'S1', type: 'spinner', x: 0, y: 0, n: 1e9, R: 70 }] })); } catch { huge = true; }
+  ok(huge, 'a number big enough to hang the page is refused');
+
+  const p = newPart(PRESETS.blank(), 'flipper', 400, 400);
+  rotatePart(p, 30); const tipBefore = flipperDef(p).vis.flipper.tip; flipPart(p); const tipAfter = flipperDef(p).vis.flipper.tip;
+  ok(Math.abs((tipBefore[0] - p.x) + (tipAfter[0] - p.x)) < 0.3 && Math.abs(tipBefore[1] - tipAfter[1]) < 0.3, 'a turned flipper flips to its mirror image');
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nPASS');

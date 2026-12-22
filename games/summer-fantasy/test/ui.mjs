@@ -389,6 +389,30 @@ export async function run(SF) {
     }
   }
 
+  // A machine keeps its save slot through undo, redo and a rename
+  try {
+    app.load(PRESETS.blank(), { balls: 0, warm: 0 });
+    editor.add('bell'); app.rebuild();
+    const id = app.scene.id;
+    ok(!!id, 'save slot: the first edit gives a machine one');
+    editor.add('pad'); app.rebuild();
+    const same = [];
+    editor.undo(); same.push(app.scene.id === id);
+    editor.undo(); same.push(app.scene.id === id && app.scene.parts.length === 0);
+    editor.redo(); editor.redo(); same.push(app.scene.id === id && app.scene.parts.length === 2);
+    ok(same.every(Boolean), 'save slot: undo and redo never change it');
+    const hi = editor.hi; editor.commit();
+    ok(editor.hi === hi, 'save slot: being given one adds no undo step');
+    app.load(PRESETS.summer(), { balls: 24, warm: 0 });
+    const p = app.scene.parts.find(q => q.type === 'bell');
+    editor.select(p.id); editor.nudge(5, 0); app.rebuild();
+    const cid = app.scene.id, nm = app.scene.name;
+    editor.undo(); app.rebuild();
+    ok(!!cid && app.scene.id === cid && nm === 'Summer Fantasy copy' && app.scene.name === nm, 'save slot: a changed Summer Fantasy stays one copy when undone');
+  } catch (err) {
+    ok(false, `save slot test threw: ${err && err.message ? err.message : err}`);
+  }
+
   // Test copy/paste across machines via editor.copy() & editor.paste()
   try {
     app.load(PRESETS.blank(), { balls: 0, warm: 0 });

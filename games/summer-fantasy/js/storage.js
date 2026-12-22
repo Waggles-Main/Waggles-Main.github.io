@@ -43,6 +43,11 @@ export function createStore(backend = globalThis.localStorage) {
       try { if (backend) backend.removeItem(k); return { ok: true }; }
       catch (err) { return { ok: false, error: err }; }
     },
+    keys() {
+      const out = [];
+      try { for (let i = 0; backend && i < backend.length; i++) out.push(backend.key(i)); } catch { /* none to list */ }
+      return out;
+    },
   };
 }
 
@@ -77,6 +82,22 @@ export function migrateLegacy(store, now = Date.now()) {
   } catch {
     return null;
   }
+}
+
+// Machines whose data is saved but which the index doesn't list (a damaged
+// index, or storage that filled up between the two writes) go back on the list.
+export function recoverIndex(store) {
+  const entries = listMachines(store), known = new Set(entries.map(e => e.id)), found = [];
+  for (const k of store.keys()) {
+    if (!k || !k.startsWith(ITEM_PREFIX) || known.has(k.slice(ITEM_PREFIX.length))) continue;
+    const id = k.slice(ITEM_PREFIX.length);
+    try {
+      const s = loadMachine(store, id);
+      found.push({ id, name: s.name || 'My machine', origin: s.origin || 'blank', updated: 0, thumb: null });
+    } catch { /* unreadable: leave it where it is */ }
+  }
+  if (found.length) writeIndex(store, [...entries, ...found]);
+  return found.length;
 }
 
 export function loadMachine(store, id) {

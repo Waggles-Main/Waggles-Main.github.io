@@ -170,12 +170,16 @@ export class Editor {
 
   // ---------------------------------------------------------------- history
 
-  resetHistory() { this.history = [JSON.stringify(this.scene)]; this.hi = 0; this.select(null); this.sync(); }
+  // a machine's id says which save slot it lives in. It is not something to
+  // undo: a step back to before the first save would lose the slot, and the
+  // machine would be saved a second time under a new one.
+  snapshot() { const { id, ...rest } = this.scene; return JSON.stringify(rest); }
+  resetHistory() { this.history = [this.snapshot()]; this.hi = 0; this.select(null); this.sync(); }
   commit() {
-    const s = JSON.stringify(this.scene);
-    if (s === this.history[this.hi]) return;
+    if (this.snapshot() === this.history[this.hi]) return;
+    this.app.claim();   // first edit: give it a slot (and a copy's name) before the snapshot
     this.history.splice(this.hi + 1);
-    this.history.push(s);
+    this.history.push(this.snapshot());
     if (this.history.length > 100) this.history.shift();
     this.hi = this.history.length - 1;
     this.app.saved();
@@ -184,7 +188,11 @@ export class Editor {
   undo() { if (this.hi > 0) { this.hi--; this.restore(); } }
   redo() { if (this.hi < this.history.length - 1) { this.hi++; this.restore(); } }
   restore() {
-    this.app.scene = JSON.parse(this.history[this.hi]);
+    const was = this.app.scene, s = JSON.parse(this.history[this.hi]);
+    if (was.id) s.id = was.id;
+    // a copy of Summer Fantasy stays a copy, even undone all the way back
+    if (this.hi === 0 && s.origin === 'summer') s.name = was.name;
+    this.app.scene = s;
     this.group = this.group.filter(id => this.part(id));
     if (!this.part()) this.select(null);
     else this.select(this.sel, { keep: true });
