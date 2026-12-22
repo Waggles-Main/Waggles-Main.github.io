@@ -3,36 +3,28 @@
 What George Rhoads put in his ball machines, which of those suit a 2D
 side-view sandbox, and what the engine fakes today. Researched 2026-12-18.
 
-## 1. What the engine fakes today
+## 1. What the engine guides by hand
 
-Free flight, bounces off pads and wood, pendulums and levers, and ball-on-ball
-hits are real simulation (`engine.js` `resolve`, `Rotor.step`). Tracks, baskets
-and coils are guided paths with a grab. Scale is 24.7 px to the inch.
+Free flight, bounces, pendulums, levers, parts hitting parts, and ball-on-ball
+hits are real simulation (`World.resolve`, `Rotor.step` and `Rig.step` in
+`engine.js`). Tracks, baskets and coils are paths a ball is guided along. How
+much they help it depends on the machine's physics: **Tuned** for Summer
+Fantasy, **Real** for everything you build. Scale is 24.7 px to the inch.
 
-| Where | What it does | How strong | Code |
+| Where | Tuned | Real | Code in `engine.js` |
 |---|---|---|---|
-| Track landing | A ball hitting a track slower than its catch speed snaps onto the wire with no bounce | Editor tracks 600 px/s: anything dropped under about 0.8 in sticks dead | `engine.js:754`, `scene.js:330` |
-| Hooks and loops | Same snap, much stronger | 5000 px/s: a drop of 53 in still sticks, so they catch everything | `layout.js`, `scene.js:426,467` |
-| Crests | A ball over a hump stays glued until the track would need to pull it down at 18% of gravity | A fast ball rides over bumps it should leap off | `engine.js:482` |
-| Joins | Where two tracks meet, the ball is moved onto the next track and keeps at least 60% of its speed, at any angle | A 90° corner turns the ball instead of bouncing it | `engine.js:540-555` |
-| Underside | Tracks only catch from above. A ball coming up from below passes through | Always | `engine.js:744` |
-| Rolling balls | A ball riding a track never touches blocks, pads or pendulums. Only falling balls do | A block across a track is a ghost | `engine.js:435` |
-| Basket | Inside the triangle, a spring pulls the ball toward the centre line and speed drains away, even in mid-air. At the throat it is moved into the coil | Pull of about 0.2 g at 50 px off-centre; loses 63% of its speed every 0.2 s | `engine.js:633-656` |
-| Coil | A timed animation: same trip time whatever the entry speed, fixed exit speed | Always | `engine.js:579-612` |
-| Watchdog | A ball still for 6 s gets kicked; still for 14 s it respawns | Safety net | `engine.js:964-988` |
+| Track landing | Snaps onto the wire with no bounce below the track's catch speed | Only a soft landing stays on; the rest bounce | `World.railContacts` |
+| Curves and loops | The same snap, up to 5000 px/s, so they catch everything | The same limit as any other track | `World.railContacts` |
+| Crests | Stays on until the track would have to pull down at 18% of gravity | Lets go at about zero pull | `World.holdLim` |
+| Joins | Keeps at least 60% of its speed at any angle | A sharp corner throws it off the end | `World.railEnd` |
+| Underside | Passes through from below | Bounces off the underside | `World.railContacts` |
+| Rolling balls | Touch nothing beside the track | Hit blocks, pads and moving parts, and can be knocked off | `World.railBallContacts` |
+| Basket | A spring pulls the ball to the centre line | Two walls and a soft bounce, no pull | `World.funnelForce` |
+| Coil | A timed ride: same trip whatever the entry speed | Gravity and drag along the coil, and it leaves with the speed it has. Still a set path, not contact with wire | `World.stepHelix`, `World.helixOut` |
+| Watchdog | Kicks a ball that stops, then sends it back to the start | Only fetches lost balls | `World.watchdog` |
 
-These exist because the real Summer Fantasy never jams, and the recreation had
-to match it. They make sense for the tuned sculpture and feel wrong in
-something you built yourself.
-
-**Proposed fix: a Real physics switch in Build mode**, on by default for new
-machines and off for Summer Fantasy:
-- tracks catch at 260 px/s (the engine's own default), so landings bounce
-- crests let go at zero pull
-- sharp joins (over about 35°) bounce or throw the ball
-- baskets become plain walls with a soft, low bounce and no pull
-- coils run on gravity and friction, so a fast ball comes out faster
-- rolling balls hit blocks, pads and pendulums (and get knocked off the track)
+Tuned exists because the real Summer Fantasy never jams, and the recreation had
+to match it. A coil made of actual wire is milestone M6.
 
 ## 2. Rhoads works, selected
 
@@ -93,9 +85,8 @@ contact with balls, so a ball's weight in a cup really does tip it.
 | 11 | **Motor sweep** | Distributor plate | Rotor turned at a fixed speed, sweeping balls to different tracks | Speed, sweep range | M |
 | 12 | **Cage elevator** | Counterweighted cage + governor | Needs a rope link between two bodies: new engine piece | Counterweight, governor drag | L |
 
-Parts 1, 7 and the tube version of 7 work best once rolling balls can hit
-rotors (the "Rolling balls" row in section 1). Until then they only react to
-falling balls.
+Built so far: 1 (Seesaw), 2 (T-branch), 3 (Spinner), 4 (Lever with a cup) and
+5 (Dumper). Rolling balls push all of them in Real physics.
 
 **Skip, or accept as scripted:**
 - **Wok / coin vortex:** the orbit is 3D. In a side view it can only be a scripted path, like the coil today.

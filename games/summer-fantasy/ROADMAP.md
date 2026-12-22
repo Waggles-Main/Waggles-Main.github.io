@@ -37,12 +37,16 @@ Release checks for v1:
 |---|---|---|
 | B1 | **Decorations couldn't be selected.** They never registered with the compiled machine, so a click found nothing and they couldn't be moved. | Fixed here: every part now registers. The sign and the wheel also gained resize handles, and all three take any colour. Not live yet. |
 | B2 | **One save slot, overwritten by any edit.** Build machine A, start a Blank canvas, add one part: machine A is gone unless it was exported. Editing Summer Fantasy overwrites it too. | **Fixed (M3).** Each machine gets its own slot (`sf.lib` + `sf.m.<id>`). |
-| B3 | A portal never drew its entry ripple (the event says `x1`, the renderer read `x`). | Fixed here. Not live yet. |
-| B4 | README still describes `render.js` and the Gallery look, both removed. MECHANISMS.md quotes line numbers that have moved. | Open, S |
-| B5 | The track type "Hook" shares its name with the lever's hook end. | Open, S |
-| B6 | Summer Fantasy's own levers (`LBT`, `LBB`, `CHM`, the gate `TIP`) are raw rotor data: no arms editor, no sockets. The pendulum has a "Make it adjustable" button; the levers don't. | Open, M |
+| B3 | A portal never drew its entry ripple (the event says `x1`, the renderer read `x`). | **Fixed**, live. |
+| B4 | README described `render.js` and the Gallery look, both removed. MECHANISMS.md quoted line numbers that had moved. | **Fixed (M1).** Both name functions now, and README covers saving, sharing and every URL option. |
+| B5 | The track type "Hook" shared its name with the lever's hook end. | **Fixed (M1).** The track is called Curve. |
+| B6 | Summer Fantasy's own levers (`LBT`, `LBB`, `CHM`) were raw rotor data: no arms editor, no sockets. | **Fixed (M1).** "Make it adjustable" turns each into arms, and each strikes as often as before (`test/levers.mjs`). The gate `TIP` is a hidden part and stays as it is. |
 | B7 | Coils still run a scripted path, not contact with wire. Entry speed doesn't change the trip. | Open, L |
-| B8 | New machines can still be switched to Tuned physics, which brings back the magnetic grab you asked to remove. | Open, S |
+| B8 | New machines could be switched to Tuned physics, which brings back the magnetic grab. | **Fixed (M1).** Only Summer Fantasy, or an old machine saved as Tuned, offers it. |
+| B9 | Undoing past a machine's first save lost its slot, so it was saved again as a second machine. | **Fixed** (4181bdc). |
+| B10 | One bad colour in a shared machine stopped the page drawing for good. | **Fixed** (4181bdc). Links and files are checked, and one bad frame can't stop the next. |
+| B11 | The same machine open in two tabs: the last tab to save wins, silently. | Open, S |
+| B12 | Space on a focused button plays or pauses instead of pressing the button. | Open, S |
 
 ## 3. Every request so far, and where it stands
 
@@ -52,7 +56,7 @@ Release checks for v1:
 | Build your own, or edit the original | Done | 177562f |
 | The look of the reference sandbox | Done | Studio look |
 | Mute, reset, pick up and place balls, parametric controls, easier straight track | Done | 671773d. Straight track now lives under Parts → Track. |
-| Real physics instead of magnetic catch; seesaw, spinner; Rhoads research | Mostly | Real is the default for new builds. Coils still scripted (B7); Tuned still selectable (B8). |
+| Real physics instead of magnetic catch; seesaw, spinner; Rhoads research | Mostly | Real is the default for new builds. Coils are still scripted (B7). |
 | Adjustable arms and levers, bell and chime settings, shift-click groups, notes no longer cut out | Done | 09d109d, e103a28 |
 | T-branch | Done | |
 | Bells ring when hit; drums, cymbals, bouncy guitar strings | Done | 225b7fc |
@@ -67,7 +71,7 @@ Release checks for v1:
 | Physics, Sound and Style tabs; any part sounds like any instrument; colour picker; glows, particles, trails | Done | 8e2f439 |
 | "Audio visualizations" | **Partly** | Hit labels and ripples only. No view of the music as it plays. |
 | Play a simple Zelda song | **Partly** | The notes, voices and polyphony are there. There's no tool to plan a melody beyond straight drops. |
-| Decorations editable | Fixed here | B1. Not live yet. |
+| Decorations editable | Done | B1 |
 | Building on a phone | Deferred | By you, until further notice |
 
 ### From the original design document, not yet built
@@ -91,14 +95,14 @@ Release checks for v1:
 
 In order. Each builds on the one before.
 
-### M0. Ship the fixes sitting here (S, P0)
+### M0. Ship the fixes sitting here (S, P0) — Done
 B1 and B3 above, with their tests.
 
-### M1. Every part feels finished (P0)
+### M1. Every part feels finished (P0) — Done
 
 | Item | Size |
 |---|---|
-| "Make it adjustable" for Summer Fantasy's levers, as the pendulum has, then remove `leverFields` and `isLegacyLever` (B6) | M |
+| "Make it adjustable" for Summer Fantasy's levers, as the pendulum has, then remove `leverFields` (B6) | M |
 | Rename the "Hook" track to "Curve" (B5) | S |
 | Tuned physics only for Summer Fantasy; hide it on new builds (B8) | S |
 | One order on every Physics tab: Shape, Feel, Mounting; consistent units and hints | S |

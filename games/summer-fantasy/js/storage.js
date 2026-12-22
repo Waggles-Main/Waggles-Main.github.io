@@ -24,6 +24,12 @@ export function isQuotaError(err) {
     || err.code === 1014;
 }
 
+// somewhere to keep things that is gone with the page: the browser checks run on it
+export function memoryStorage() {
+  const m = new Map();
+  return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: k => { m.delete(k); }, get length() { return m.size; }, key: i => [...m.keys()][i] ?? null };
+}
+
 export function createStore(backend = globalThis.localStorage) {
   return {
     get(k) {

@@ -8,14 +8,14 @@ import { compile, PRESETS, deserialize, serialize, rotorAt, isReal, eventPart } 
 import { beatOf, beatLines, beatSource } from './beat.js';
 import { Editor } from './editor.js';
 import {
-  createStore, makeId, migrateLegacy, recoverIndex, listMachines, loadMachine, saveMachine,
+  createStore, memoryStorage, makeId, migrateLegacy, recoverIndex, listMachines, loadMachine, saveMachine,
   renameMachine, duplicateMachine, deleteMachine, restoreMachine,
   canShareLinks, encodeShare, decodeShare, SHARE_PREFIX,
 } from './storage.js';
 
 const q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
-const store = createStore();
+const store = q.has('selftest') ? createStore(memoryStorage()) : createStore();
 migrateLegacy(store);
 recoverIndex(store);
 
@@ -54,7 +54,7 @@ function load(scene, { balls, warm } = {}) {
   const secs = warm ?? (scene.origin === 'summer' ? 22 : scene.parts.length ? 3 : 0);
   for (let k = 0; k < secs / DT; k++) { w.step(DT); w.events.length = 0; }
   app.world = w; app.follow = null; app.held = null;
-  makeRenderer();
+  app.renderer = null; makeRenderer();   // the last machine's glows and notes stay with it
   editor.resetHistory();
   $('name').textContent = scene.name || 'My machine';
   $('sub').textContent = scene.origin === 'summer' ? 'After George Rhoads' : 'Studio builder';
@@ -656,7 +656,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'r' || e.key === 'R') reset();
   else if (e.key === '0') { app.follow = null; target = fitView(); }
   else if (e.key === 'b' || e.key === 'B') setMode(app.mode === 'play' ? 'build' : 'play');
-  else if ((e.key === 'p' || e.key === 'P') && app.mode === 'build') $('phys').click();
+  else if ((e.key === 'p' || e.key === 'P') && app.mode === 'build' && !$('phys').hidden) $('phys').click();
   else if (e.key === 'o' || e.key === 'O') $('bounds').click();
   else if (e.key === '+' || e.key === '=') zoomAt(view.W / 2, view.H / 2, 1.25);
   else if (e.key === '-') zoomAt(view.W / 2, view.H / 2, 0.8);
@@ -933,6 +933,10 @@ function syncMenu() {
   $('m-phys-note').textContent = real
     ? 'Everything is simulated: tracks bounce, a fast ball leaves a crest, sharp joins throw it, baskets have sides, a stopped ball stays stopped.'
     : 'Tracks catch hard and guide every ball, the whisks pull to the middle, a stuck ball gets a nudge. How Summer Fantasy runs, so it never jams.';
+  // Tuned is how Summer Fantasy runs. A new machine is always Real, so the
+  // choice only shows there, or on an old machine that was saved as Tuned
+  const choice = app.scene.origin === 'summer' || app.scene.physics === 'tuned';
+  $('phys').hidden = $('m-phys-row').hidden = $('help-phys').hidden = !choice;
   $('phys').setAttribute('aria-pressed', String(real));
   $('phys-t').textContent = real ? 'Real' : 'Tuned';
   const count = listMachines(store).length;

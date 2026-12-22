@@ -413,6 +413,40 @@ export async function run(SF) {
     ok(false, `save slot test threw: ${err && err.message ? err.message : err}`);
   }
 
+  // A stored lever turns into arms, and Undo brings the stored one back
+  try {
+    app.load(PRESETS.summer(), { balls: 0, warm: 0 }); app.rebuild();
+    for (const id of ['LBT', 'LBB', 'CHM']) {
+      const was = JSON.stringify(editor.part(id));
+      editor.select(id); editor.tab = 'physics'; editor.openInspector(); editor.renderInspector();
+      const b = [...document.querySelectorAll('#i-fields button')].find(x => x.textContent.trim() === 'Make it adjustable');
+      if (b) b.click();
+      app.rebuild(); editor.renderInspector();
+      ok(!!b && !!editor.part(id).arms && document.querySelectorAll('#i-fields .arm-card').length === editor.part(id).arms.length, `${id}: "Make it adjustable" opens the arms editor`);
+      editor.undo(); app.rebuild();
+      ok(JSON.stringify(editor.part(id)) === was, `${id}: Undo brings the stored lever back`);
+    }
+  } catch (err) {
+    ok(false, `lever conversion threw: ${err && err.message ? err.message : err}`);
+  }
+
+  // Tuned physics is only on offer where it belongs
+  try {
+    const shown = () => ['phys', 'm-phys-row', 'help-phys'].filter(id => !document.getElementById(id).hidden).length;
+    const press = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', bubbles: true }));
+    app.load(PRESETS.blank(), { balls: 0, warm: 0 }); document.querySelector('#mode [data-mode=build]').click();
+    const none = shown(); press();
+    ok(none === 0 && app.scene.physics !== 'tuned', 'a new machine has no Tuned control, and P does nothing');
+    app.load(PRESETS.summer(), { balls: 0, warm: 0 });
+    ok(shown() === 3, 'Summer Fantasy offers Real or Tuned');
+    const old = PRESETS.blank(); old.physics = 'tuned';
+    app.load(old, { balls: 0, warm: 0 });
+    const offered = shown() === 3; document.querySelector('#m-phys [data-v=real]').click();
+    ok(offered && app.scene.physics !== 'tuned', 'an old machine saved as Tuned can be switched to Real');
+  } catch (err) {
+    ok(false, `physics choice threw: ${err && err.message ? err.message : err}`);
+  }
+
   // Test copy/paste across machines via editor.copy() & editor.paste()
   try {
     app.load(PRESETS.blank(), { balls: 0, warm: 0 });

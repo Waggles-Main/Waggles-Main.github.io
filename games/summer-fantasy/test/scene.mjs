@@ -18,7 +18,7 @@ import {
   validateScene, SCENE_VERSION,
   leverCheck, isReal, rotorAt, strikeHead, migrate, remount,
   mountSockets, packComponent, instantiateComponent, parseComponent, flipTrackSide, isTrackSideFlipped,
-  rotatePart, canRotate, partCenter, tabOf, eventPart, fxDefault, flipperDef,
+  rotatePart, canRotate, partCenter, tabOf, eventPart, fxDefault, flipperDef, leverFromRotor, isLegacyLever, groupRank,
 } from '../js/scene.js';
 import { Sound } from '../js/audio.js';
 import { beatLines, soundRef } from '../js/beat.js';
@@ -1224,6 +1224,40 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   const p = newPart(PRESETS.blank(), 'flipper', 400, 400);
   rotatePart(p, 30); const tipBefore = flipperDef(p).vis.flipper.tip; flipPart(p); const tipAfter = flipperDef(p).vis.flipper.tip;
   ok(Math.abs((tipBefore[0] - p.x) + (tipAfter[0] - p.x)) < 0.3 && Math.abs(tipBefore[1] - tipAfter[1]) < 0.3, 'a turned flipper flips to its mirror image');
+}
+
+// ---- 43. every Physics tab reads the same way, and stored levers become ordinary ones
+{
+  const late = [], unitless = [], nogroup = [];
+  const MEASURE = /length|width|height|depth|angle|slope|tilt|size|lean|bend|turn(ed)?$|every|waits|holds up|time to|rests|swings up|pours|rod|run-out|ramp|back wall|post/i;
+  for (const type of CATALOG) {
+    const s = PRESETS.blank(), parts = newKit(s, type, 400, 300), p = Array.isArray(parts) ? parts[0] : s.parts[0];
+    const fs = (TYPES[p.type].fields || []).filter(f => tabOf(f, p.type) === 'physics');
+    const ranks = fs.map(groupRank);
+    if (ranks.some((r, i) => i && r < ranks[i - 1])) late.push(type);
+    for (const f of fs) {
+      if (f.kind === 'range' && MEASURE.test(f.label) && !(f.unit || '').trim()) unitless.push(`${type}: ${f.label}`);
+      if (/&/.test(f.group || '')) nogroup.push(type);
+    }
+  }
+  ok(!late.length, `the Physics tab goes kind, shape, feel, ends, mounting on every part ${late}`);
+  ok(!unitless.length, `every length, angle and time has a unit ${unitless}`);
+  ok(!nogroup.length, 'no group mixes shape and feel');
+  ok(TYPES.curve.label === 'Curve' && CATALOG.every(t => TYPES[t].label !== 'Hook'), 'a bent track is a Curve; Hook is only an arm end');
+
+  const s = PRESETS.summer(), good = [], heads = [];
+  for (const id of ['LBT', 'LBB', 'CHM']) {
+    const p = s.parts.find(q => q.id === id), a = rotorAt(p), ha = strikeHead(a), btn = TYPES.lever.fields.find(f => f.kind === 'buttons' && f.when(p));
+    const before = mountSockets(p).length;
+    btn.items[0][1](p);
+    const b = rotorAt(p), hb = strikeHead(b);
+    good.push(!isLegacyLever(p) && !p.rotor && p.arms.length >= 2 && !btn.when(p) && mountSockets(p).length > before && leverCheck(p, s).tone === 'ok');
+    heads.push(Math.hypot(ha.x - hb.x, ha.y - hb.y));
+  }
+  ok(good.every(Boolean), 'each stored lever becomes arms you can edit, with sockets, and still strikes');
+  ok(Math.max(...heads) < 1, 'and its striker rests where it did');
+  let comp = true; try { compile(s); compile(deserialize(serialize(s))); } catch { comp = false; }
+  ok(comp, 'the converted machine compiles, saved and reopened');
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nPASS');

@@ -18,7 +18,7 @@ engine code.
 | 3 | **Body** | One rigid moving piece on one pivot | Pivot, masses, shapes, min and max angle, friction, return spring | `Rotor` |
 | 4 | **Joint** | Two bodies joined | Pinned (turns freely) or stuck (one body) | `Rig` |
 | 5 | **Arm** | A bar from a body's pivot | Angle, length, solid or not | `parametricLeverDef` arms |
-| 6 | **End item** | What sits on the end of an arm | Hook, cup, striker, weight; proposed: paddle, magnet, socket | arm `end` |
+| 6 | **End item** | What sits on the end of an arm | Hook, cup, post, striker, weight; proposed: paddle, magnet, socket | arm `end` |
 | 7 | **Voice** | What a hit sounds like | Bell, chime, wood, drum, cymbal, string, pad; proposed: piano, marimba and the rest of `VOICES` | `mat` on a shape, `audio.js` |
 | 8 | **Socket** | A named point on a body that other parts clip onto | Position from the arms and ends | `mountSockets`, `attachPoints` |
 | 9 | **Source** | Where balls come from | Drop (interval), placed ball, chain lift | `spawns`, `balls`, `Lift` |
@@ -55,19 +55,14 @@ could be rebuilt as arms on a body, the way the lever and pendulum were.
 - **Summer Fantasy's own levers and pendulums** (`LBT`, `LBB`, `CHM`, `PC`,
   `PL`, `PR`, the gate `TIP`) are stored as raw rotor data, not as arms. They
   run exactly as the sculpture did, but they don't get the arms editor or
-  sockets. The pendulum now has a "Make it adjustable" button that converts
-  one; the levers need the same, after which `leverFields` and
-  `isLegacyLever` can go.
+  sockets. "Make it adjustable" converts a pendulum or a lever into arms that
+  swing the same way (`pendFromRotor`, `leverFromRotor`). `isLegacyLever` stays:
+  the shipped Summer Fantasy keeps the stored form, so it runs exactly as traced.
 - **The migration code** in `migrate()` for the rocker, tipper, hammer, drum,
   wood, cymbal and bumper must stay, so old saved machines still open, but
   nothing new should be written in those forms.
 - **`render.js`**, the photo-real Gallery renderer, was removed with the Look
   setting. Nothing imported it.
-- **The three-tab inspector stub** (`VOICES`, `SOUND_FIELDS`, `STYLE_FIELDS`
-  behind `THREE_TABS = false` in `scene.js`) is wired up in the scene but not
-  in the inspector or the audio code yet.
-- **Track names**: the catalog calls the `curve` type "Hook", which is also
-  the name of a lever end item. One of them should be renamed.
 
 ## 4. A tighter physics model, in order of payoff
 
@@ -79,9 +74,8 @@ could be rebuilt as arms on a body, the way the lever and pendulum were.
    by contact alone.
 2. **Tuned mode still has the grab.** Tracks catch any ball slower than a set
    speed, and the basket pulls balls to its middle. That is right for the
-   original sculpture, which must never jam. New machines start in Real
-   physics; Tuned should stay a Summer Fantasy setting and not be offered
-   for new builds.
+   original sculpture, which must never jam, and only that machine offers it.
+   New machines are always Real.
 3. **One kind of contact.** Strikers, shapes, soft strings, pass-through
    strings, portals and coil walls each have their own contact code. Every
    one could be a Surface with settings (bounce, grip, give, pass-through,

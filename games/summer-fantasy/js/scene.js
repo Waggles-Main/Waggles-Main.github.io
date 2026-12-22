@@ -157,7 +157,7 @@ export function parametricLeverDef(p) {
     const tip = pt(cx + ux * L, cy + uy * L);
     d.reach = Math.max(d.reach, L + 34 * k);
     const bm = Math.max(0.04, 0.0022 * L);
-    d.masses.push({ x: (cx + tip[0]) / 2, y: (cy + tip[1]) / 2, m: bm, I: (bm * L * L) / 12, g: a.end === 'hook' || a.end === 'cup' ? 'arm' : undefined });
+    d.masses.push({ x: (cx + tip[0]) / 2, y: (cy + tip[1]) / 2, m: bm, I: (bm * L * L) / 12, g: a.end === 'hook' || a.end === 'cup' || a.end === 'post' ? 'arm' : undefined });
     const wr = 2.8 * Math.min(1.6, Math.max(0.7, k));
     if (a.solid !== false) d.shapes.push({ type: 'seg', a: [cx, cy], b: tip, r: wr, e: 0.15, mu: 0.3, mat: 'lever' });
     d.vis.bars.push([[cx, cy], tip, 4.4 * Math.min(1.6, Math.max(0.7, k))]);
@@ -187,6 +187,16 @@ export function parametricLeverDef(p) {
       const cp = pt(tip[0] - ux * 14 * k, tip[1] - uy * 14 * k);
       d.masses.push({ x: cp[0], y: cp[1], m: 0.06 * k, g: 'hook' });
       if (!catchPt) catchPt = cp;
+    } else if (a.end === 'post') {
+      // an upright the ball rests against, with nothing to climb at the tip: it
+      // rolls off as soon as the arm tips past level
+      const back = Math.min(a.back ?? 28, (a.len || 80) - 14) * k;
+      const base = pt(tip[0] - ux * back, tip[1] - uy * back), top = pt(base[0] + up[0] * 22 * k, base[1] + up[1] * 22 * k);
+      d.shapes.push({ type: 'seg', a: base, b: top, r: 2.5, e: 0.1, mu: 0.3, mat: 'lever' });
+      d.vis.hooks.push([base, top]);
+      const cp = pt(base[0] + ux * 16, base[1] + uy * 16);
+      d.masses.push({ x: base[0], y: base[1], m: 0.05 * k, g: 'hook' });
+      if (!catchPt) catchPt = cp;
     } else if (a.end === 'striker') {
       const sr = (a.r || 10) * Math.min(1.8, Math.max(0.6, k));
       const sm = (a.weight ?? 0.35) * k;
@@ -204,10 +214,45 @@ export function parametricLeverDef(p) {
   }
   if (!d.masses.length) d.masses.push({ x: cx, y: cy, m: 0.2, I: 50 });
   const tMin = gravTorque(d, minR), tMax = gravTorque(d, maxR);
-  d.strikeSide = tMin <= 0 ? 'min' : tMax >= 0 ? 'max' : (Math.abs(tMin) >= Math.abs(tMax) ? 'min' : 'max');
+  // one that hangs settles between its stops: a ball tips it one way, so it
+  // strikes on the other as it swings back past
+  const hangs = catchPt && Math.abs(catchPt[0] - cx) > 1 ? (catchPt[0] > cx ? 'min' : 'max') : Math.abs(tMin) >= Math.abs(tMax) ? 'min' : 'max';
+  d.strikeSide = tMin <= 0 ? 'min' : tMax >= 0 ? 'max' : hangs;
   d.theta0 = d.strikeSide === 'min' ? minR : maxR;
   d._catchPt = catchPt || (arms[0] ? pt(cx + Math.cos(arms[0].angle * D) * arms[0].len * k, cy + Math.sin(arms[0].angle * D) * arms[0].len * k) : [cx + 40, cy]);
   return d;
+}
+
+// A stored lever (Summer Fantasy's, traced from the photograph) as arms on a
+// pivot. The arms go where its bars go. The two end weights are then solved
+// for, so that gravity turns it exactly as hard as before at every angle: it
+// balances, tips under a ball and swings back the way the stored one did.
+export function leverFromRotor(p) {
+  const d = rotorAt(p), [cx, cy] = d.pivot;
+  const mass = g => d.masses.find(m => m.g === g), hook = mass('hook') || mass('arm');
+  const polar = (x, y) => ({ angle: Math.round((Math.atan2(y - cy, x - cx) / D) * 10) / 10, len: r1(Math.hypot(x - cx, y - cy)) });
+  let far = null;
+  for (const s of d.shapes) if (s.type === 'seg') for (const [q, g] of [[s.a, s.ga || s.g], [s.b, s.gb || s.g]]) {
+    if (g === 'arm' && (q[0] - cx) * (hook.x - cx) > 0 && (!far || dist(q, d.pivot) > dist(far, d.pivot))) far = q;
+  }
+  const reach = polar(...far), u = [Math.cos(reach.angle * D), Math.sin(reach.angle * D)];
+  const post = d.shapes.find(s => s.g === 'hook'), along = post ? (post.a[0] - cx) * u[0] + (post.a[1] - cy) * u[1] : reach.len - 28;
+  const arms = [{ ...reach, end: 'post', back: r1(Math.max(4, reach.len - along)), weight: 0.2, r: 10, solid: true }];
+  const head = strikeHead(d, 0), sm = mass('striker'), cw = mass('cwb');
+  arms.push({ ...polar(head.x, head.y), end: 'striker', weight: 0, r: r1(head.r), solid: false });
+  if (cw) arms.push({ ...polar(cw.x, cw.y), end: 'weight', weight: 0, r: 10, solid: false });
+  const q = { x: r1(cx), y: r1(cy), min: Math.round((d.min / D) * 100) / 100, max: Math.round((d.max / D) * 100) / 100, damp: d.damp, e: d.strikeSide === 'min' ? d.eMin : d.eMax, arms };
+  const moment = b => b.masses.reduce((t, m) => [t[0] + m.m * (m.x - cx), t[1] + m.m * (m.y - cy)], [0, 0]);
+  const want = moment(d), have = moment(parametricLeverDef(q)), need = [want[0] - have[0], want[1] - have[1]];
+  const at = a => [a.len * Math.cos(a.angle * D), a.len * Math.sin(a.angle * D)], S = at(arms[1]), W = cw ? at(arms[2]) : null;
+  const det = W ? S[0] * W[1] - S[1] * W[0] : 0;
+  let ws = need[0] / S[0], ww = cw ? cw.m : 0;
+  if (Math.abs(det) > 1) { ws = (need[0] * W[1] - need[1] * W[0]) / det; ww = (S[0] * need[1] - S[1] * need[0]) / det; }
+  const fit = (v, was) => Math.round(Math.max(0.1, Math.min(3, v > 0 ? v : was)) * 1000) / 1000;
+  arms[1].weight = fit(ws, sm.m);
+  if (cw) arms[2].weight = fit(ww, cw.m);
+  Object.assign(p, q);
+  for (const k of ['rotor', 'size', 'lever', 'strikeR']) delete p[k];
 }
 
 // torque from gravity at angle theta, clockwise positive
@@ -481,9 +526,21 @@ const range = (label, get, set, min, max, step, unit = '', extra = {}) => ({ lab
 const G = (group, ...fs) => fs.map(f => ({ ...f, group }));
 const opt = p => p.opt || (p.opt = {});
 
+// One order on every Physics tab: what kind it is, its shape, how it moves
+// and bounces, its ends, then what it is mounted on.
+const GROUP_RANK = {
+  Type: 0, Arms: 1, Shape: 1, Pendulum: 1, Tent: 1, Plank: 1, Wheel: 1, Bucket: 1, Paddle: 1, Branches: 1, Basket: 1, Coil: 1, Mouth: 1, Portal: 1, Lift: 1, Plate: 1,
+  Ends: 3, Mounting: 4,
+};
+export const groupRank = f => (f.group ? GROUP_RANK[f.group] ?? 2 : 0);
+// settings of a shape group that are about how it moves, not how it looks
+const FEEL_LABEL = /^(paddle weight|axle friction|damper|soak|centring|time to fall|exit speed|speed)$/i;
+const inOrder = fs => fs.map(f => (groupRank(f) === 1 && FEEL_LABEL.test(f.label || '') ? { ...f, group: 'Feel' } : f))
+  .map((f, i) => [f, i]).sort((a, b) => groupRank(a[0]) - groupRank(b[0]) || a[1] - b[1]).map(q => q[0]);
+
 // ---- every part is built from a handful of engine pieces, and each piece
 // has one set of controls, shared by every part that uses it:
-//   rail    tracks, hooks, loops, the harp      shape + ends + feel
+//   rail    tracks, curves, loops, the harp      shape + ends + feel
 //   coil    spirals, the whisk's tube            coilFields
 //   basket  baskets, the whisk's cone            basketFields
 //   lever   pendulum, bells, chime               swing + size
@@ -519,28 +576,6 @@ const basketFields = get => G('Basket',
 
 const sizeField = range('Size', p => p.size || 1, (p, v) => { p.size = v === 1 ? undefined : v; }, 0.5, 2, 0.05, '×');
 
-// bells and chimes: every bar's length, the weights, how far it tips
-const lev = p => p.lever || (p.lever = {});
-function barField(label, bar, min, max, hint) {
-  const base = p => leverBase(p.rotor)[bar] * (p.size || 1);
-  return range(label, p => Math.round(base(p) * ((p.lever && p.lever[bar]) || 1)), (p, v) => { lev(p)[bar] = v / base(p); },
-    min, max, 1, ' px', { hint, when: p => isLever(p) && !!leverBase(p.rotor)[bar] });
-}
-const tipNow = p => { const d = p.rotor; return Math.round(Math.abs(d.strikeSide === 'min' ? d.max : d.min) / D); };
-const hasRide = g => p => isLever(p) && p.rotor.masses.some(m => m.g === g);
-const leverFields = (what, hammer) => [
-  ...G('Arms',
-    { kind: 'info', text: leverCheck, when: isLever },
-    barField('Catch arm', 'arm', 30, 320, 'where the ball lands; the hook stays the same size'),
-    barField(`${hammer} arm`, 'rod', 40, 420, `move the ${what} to where the ${hammer.toLowerCase()} lands`),
-    barField('Counterweight arm', 'cw', 15, 260),
-    range('Tips up to', p => (p.lever && p.lever.tip) || tipNow(p), (p, v) => { lev(p).tip = v; }, 4, 60, 1, '°', { when: isLever }),
-  ),
-  ...G('Weights',
-    range(`${hammer} weight`, p => (p.lever && p.lever.strike) || 1, (p, v) => { lev(p).strike = v === 1 ? undefined : v; }, 0.25, 4, 0.05, '×', { when: hasRide('striker'), hint: 'heavier swings back harder and strikes louder' }),
-    range('Counterweight', p => (p.lever && p.lever.weight) || 1, (p, v) => { lev(p).weight = v === 1 ? undefined : v; }, 0.25, 4, 0.05, '×', { when: hasRide('cwb') }),
-  ),
-];
 const frictionField = range('Swing friction', p => p.rotor.damp, (p, v) => { p.rotor.damp = v; }, 0.05, 2, 0.05);
 
 // ---------------------------------------------------------------- bodies
@@ -948,7 +983,7 @@ export const TYPES = {
   },
 
   curve: {
-    label: 'Hook', cat: 'Track', prefix: 'C', blurb: 'A C or J hook: turns a ball round. Drag its ends to open or close it.',
+    label: 'Curve', cat: 'Track', prefix: 'C', blurb: 'A C or J bend that turns a ball round. Drag its ends to open or close it.',
     create: (x, y) => ({ color: 'white', c: [x, y], R: 26, a0: -90, a1: -270, start: { type: 'auto' }, end: { type: 'auto' } }),
     move(p, dx, dy) { p.c = add(p.c, dx, dy); },
     flip(p) { p.a0 = 180 - p.a0; p.a1 = 180 - p.a1; },
@@ -1162,7 +1197,7 @@ export const TYPES = {
   },
 
   lever: {
-    label: 'Lever', cat: 'Motion', prefix: 'L', blurb: 'Single-pivot lever with customizable arms: set each arm’s angle, length, and end item (hook, cup, striker, or weight). Drag arm tips on the canvas to aim.',
+    label: 'Lever', cat: 'Motion', prefix: 'L', blurb: 'Single-pivot lever with customizable arms: set each arm’s angle, length, and end item (hook, cup, post, striker, or weight). Drag arm tips on the canvas to aim.',
     create: (x, y) => ({
       x, y, size: 1, min: -16, max: 28, damp: 0.55, e: 0.22,
       arms: [
@@ -1215,14 +1250,14 @@ export const TYPES = {
     },
     fields: [
       { kind: 'info', text: leverCheck, when: p => isLever(p) },
-      { kind: 'arms', when: p => !!p.arms },
+      ...G('Arms', { kind: 'arms', when: p => !!p.arms }),
       ...G('Swing',
-        range('Size', p => p.size || 1, (p, v) => { p.size = v === 1 ? undefined : v; }, 0.5, 2.5, 0.05, '×', { hint: 'scales the whole lever, weights and all. Set each arm on its own instead; put this back to 1', when: p => !p.arms || (p.size && p.size !== 1) }),
+        range('Size', p => p.size || 1, (p, v) => { p.size = v === 1 ? undefined : v; }, 0.5, 2.5, 0.05, '×', { hint: 'scales the whole lever, weights and all. Set each arm on its own instead; put this back to 1', when: p => !!p.arms && !!p.size && p.size !== 1 }),
         range('Min angle', p => p.min ?? -16, (p, v) => { p.min = Math.min(v, (p.max ?? 28) - 2); }, -90, 60, 1, '°', { when: p => !!p.arms }),
         range('Max angle', p => p.max ?? 28, (p, v) => { p.max = Math.max(v, (p.min ?? -16) + 2); }, -60, 90, 1, '°', { when: p => !!p.arms }),
         range('Swing friction', p => (p.rotor ? p.rotor.damp : p.damp ?? 0.55), (p, v) => { if (p.rotor) p.rotor.damp = v; else p.damp = v; }, 0.05, 2, 0.05),
       ),
-      ...leverFields('instrument', 'Striker').map(f => ({ ...f, when: f.when ? p => isLegacyLever(p) && f.when(p) : isLegacyLever })),
+      ...G('Swing', { kind: 'buttons', when: isLegacyLever, items: [['Make it adjustable', p => leverFromRotor(p)]] }),
     ],
   },
 
@@ -1260,8 +1295,8 @@ export const TYPES = {
         { label: 'Ring', kind: 'seg', options: [['on', 'On'], ['off', 'Off']], get: p => (p.ding === false ? 'off' : 'on'), set: (p, v) => { p.ding = v === 'on'; } },
         { ...instNote(NOTES, 81), when: p => p.ding !== false },
       ),
-      ...G('Physics & Size',
-        range('Size', p => p.r, (p, v) => { p.r = v; }, 10, 70, 1, ' px', { hint: 'middle to rim' }),
+      ...G('Shape', range('Size', p => p.r, (p, v) => { p.r = v; }, 10, 70, 1, ' px', { hint: 'middle to rim' })),
+      ...G('Feel',
         range('Bounce', p => p.e ?? (p.style === 'bumper' ? 0.7 : 0.4), (p, v) => { p.e = v; }, 0, 0.95, 0.02),
         range('Kick', p => p.kick || 0, (p, v) => { p.kick = v; }, 0, 1200, 10, ' px/s', { hint: 'extra pop impulse when struck; 0 = passive bell' }),
       ),
@@ -1285,7 +1320,8 @@ export const TYPES = {
     fields: [
       ...G('Sound', instNote(NOTES, 76)),
       ...G('Shape', range('Length', p => p.len, (p, v) => { p.len = v; }, 50, 420, 1, ' px'),
-        range('Width', p => p.w, (p, v) => { p.w = v; }, 10, 40, 1, ' px'),
+        range('Width', p => p.w, (p, v) => { p.w = v; }, 10, 40, 1, ' px')),
+      ...G('Feel',
         range('Bounce', p => p.e ?? 0.4, (p, v) => { p.e = v; }, 0, 0.9, 0.02)),
       ...G('Mounting', mountField),
     ],
@@ -1477,7 +1513,7 @@ export const TYPES = {
     handles: p => p.pts.map((q, i) => ({ key: 'pt' + i, x: q[0], y: q[1], end: true })),
     drag(p, key, x, y) { p.pts[+key.slice(2)] = [r1(x), r1(y)]; return `${Math.round(dist(p.pts[0], p.pts[1]))} px`; },
     fields: [
-      ...G('Band',
+      ...G('Feel',
         range('Kick', p => p.kick, (p, v) => { p.kick = v; }, 0, 1000, 10, ' px/s', { hint: 'added as it snaps back; 0 is a plain rubber band' }),
         range('Tension', p => p.tension, (p, v) => { p.tension = v; }, 0.05, 1, 0.05, '', { hint: 'slack gives further' }),
         range('Bounce', p => p.e, (p, v) => { p.e = v; }, 0.2, 0.97, 0.01),
@@ -1993,6 +2029,7 @@ for (const [t, T] of Object.entries(TYPES)) {
   if (t === 'drop') { T.fields = [...(T.fields || []), ...DROP_SOUND, ...BALL_STYLE]; continue; }
   T.fields = [...(T.fields || []), ...SOUND_FIELDS, ...STYLE_FIELDS];
 }
+for (const T of Object.values(TYPES)) if (T.fields) T.fields = inOrder(T.fields);
 
 // the part an engine event belongs to, for its voice and its hit effects
 export function eventPart(e, owner = {}) {

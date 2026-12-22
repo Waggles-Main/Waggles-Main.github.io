@@ -162,6 +162,8 @@
   .arm-head button{font-size:12px;color:#dc2626;padding:.15rem .45rem;border-radius:6px;font-weight:600}
   .arm-head button:hover{background:#fdecec}
   .arm-card .field{margin-bottom:.6rem}
+  .arm-card .seg{display:flex}
+  .arm-card .seg button{flex:1 1 auto;padding:0 .3rem;font-size:12px}
   .arm-card .field:last-child{margin-bottom:0}
   .card .del{position:absolute;bottom:.45rem;right:.5rem;width:24px;height:24px;border-radius:7px;font-size:13px;color:var(--dim);display:grid;place-items:center}
   .card .del:hover{background:#fdecec;color:#dc2626}
@@ -412,7 +414,7 @@
       <h3>Frame</h3>
       <div class="seg small" id="m-frame"><button data-v="show">Show</button><button data-v="hide">Hide</button></div>
     </div>
-    <div class="msec">
+    <div class="msec" id="m-phys-row" hidden>
       <h3>Physics</h3>
       <div class="seg small" id="m-phys"><button data-v="real">Real</button><button data-v="tuned">Tuned</button></div>
       <p class="note" id="m-phys-note"></p>
@@ -434,7 +436,7 @@
       <kbd>Q</kbd>/<kbd>E</kbd> turn 15&deg; (<kbd>Shift</kbd> 1&deg;) &middot; <kbd>F</kbd> flip &middot;
       <kbd>G</kbd> grid &middot; hold <kbd>Alt</kbd> to pause alignment guides &middot; <kbd>O</kbd> physical bounds &middot; arrows nudge &middot; <kbd>0</kbd> fit &middot; <kbd>R</kbd> reset &middot; <kbd>M</kbd> sound &middot;
       <kbd>T</kbd> draw a track &middot; hold <kbd>Shift</kbd> to lock angles &middot;
-      drag empty space to box select (<kbd>Shift</kbd>+drag to add, <kbd>Shift</kbd>+click to pick several) &amp; save to <b>My Components</b> &middot; <kbd>Ctrl</kbd>+<kbd>A</kbd> pick all &middot; <kbd>P</kbd> real or tuned physics
+      drag empty space to box select (<kbd>Shift</kbd>+drag to add, <kbd>Shift</kbd>+click to pick several) &amp; save to <b>My Components</b> &middot; <kbd>Ctrl</kbd>+<kbd>A</kbd> pick all<span id="help-phys" hidden> &middot; <kbd>P</kbd> real or tuned physics</span>
     </div>
     <p class="fine">After George Rhoads&rsquo; <i>Summer Fantasy</i> (Creative Machines). A fan tribute, not affiliated.</p>
   </div>

@@ -1369,7 +1369,7 @@ export class Editor {
         };
       } else if (fd.kind === 'arms') {
         const arms = p.arms || [];
-        const ends = [['hook', 'Hook'], ['cup', 'Cup'], ['striker', 'Striker'], ['weight', 'Weight'], ['none', 'None']];
+        const ends = [['hook', 'Hook'], ['cup', 'Cup'], ['post', 'Post'], ['striker', 'Striker'], ['weight', 'Weight'], ['none', 'None']];
         for (let ai = 0; ai < arms.length; ai++) {
           const a = arms[ai];
           const card = document.createElement('div'); card.className = 'arm-card';
@@ -1382,6 +1382,8 @@ export class Editor {
               <input type="range" data-k="len" min="25" max="260" step="1" value="${a.len || 80}"></div>
             ${a.end === 'striker' || a.end === 'weight' ? `<div class="field"><label><span>End weight</span><span class="num"><input type="number" data-k="weight" min="0.1" max="3" step="0.05" value="${(a.weight ?? 0.4).toFixed(2)}"><i></i></span></label>
               <input type="range" data-k="weight" min="0.1" max="3" step="0.05" value="${a.weight ?? 0.4}"></div>` : ''}
+            ${a.end === 'post' ? `<div class="field"><label><span>Post</span><span class="num"><input type="number" data-k="back" min="4" max="120" step="1" value="${Math.round(a.back ?? 28)}"><i>px</i></span></label>
+              <input type="range" data-k="back" min="4" max="120" step="1" value="${a.back ?? 28}"><small class="hint">how far in from the tip it stands; a ball rests against it</small></div>` : ''}
             ${a.end === 'striker' ? `<div class="field"><label><span>Tip size</span><span class="num"><input type="number" data-k="r" min="5" max="24" step="0.5" value="${(a.r ?? 10).toFixed(1)}"><i>px</i></span></label>
               <input type="range" data-k="r" min="5" max="24" step="0.5" value="${a.r ?? 10}"></div>` : ''}`;
           const rm = card.querySelector('[data-rm]');
@@ -1395,7 +1397,7 @@ export class Editor {
               this.changed(true);
             };
           }
-          for (const kName of ['angle', 'len', 'weight', 'r']) {
+          for (const kName of ['angle', 'len', 'weight', 'r', 'back']) {
             const pair = card.querySelectorAll(`[data-k="${kName}"]`);
             if (pair.length !== 2) continue;
             const [num, rng] = pair;

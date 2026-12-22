@@ -5,6 +5,7 @@
   "scripts": {
     "stress": "node test/stress.mjs --minutes 10",
     "throw": "node test/throw.mjs 5",
-    "scene": "node test/scene.mjs"
+    "scene": "node test/scene.mjs",
+    "levers": "node test/levers.mjs"
   }
 }
