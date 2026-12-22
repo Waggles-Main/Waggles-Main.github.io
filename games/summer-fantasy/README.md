@@ -1,8 +1,12 @@
-# Summer Fantasy
+# Ballz
 
-A playable recreation of George Rhoads' kinetic ball machine *Summer Fantasy*
-(Creative Machines), with a Build mode for changing it or making your own.
-A fan tribute, not affiliated.
+Build ball machines that play music. Tracks, levers, baskets and spirals carry
+the balls; bells, blocks, strings, piano keys and horns sound when one hits
+them. The showcase machine, "George Rhoads Sculpture", is a playable recreation
+of his *Summer Fantasy* (Creative Machines). A fan tribute, not affiliated.
+
+It was called Summer Fantasy until 2026-12-21. The folder and the address keep
+that name, so links and saved machines still work.
 
 Vanilla ES modules, Canvas 2D and Web Audio. No build step, no libraries, no
 image or sound files.
@@ -10,20 +14,26 @@ image or sound files.
 ```
   index.html        page, HUD, sheets, styles
   js/engine.js      physics: rails, free flight, coils, pivoting parts, lift, ball drops
-  js/layout.js      Summer Fantasy's geometry, traced from a photograph
+  js/layout.js      the sculpture's geometry, traced from a photograph
   js/scene.js       parts: the catalog, each part's settings, the compiler, old-file upgrades
   js/editor.js      Build mode: select, drag, handles, snapping, mounting, inspector, undo
   js/studio.js      draws any machine
   js/audio.js       procedural sound, one voice per instrument
+  js/music.js       keys, scales and the mixer's levels
   js/beat.js        the beat grid: where a falling ball is on each beat
+  js/ghost.js       runs one ball ahead of time and marks what it hits, and when
+  js/tune.js        the Tune list: every part that sounds, in one place
   js/storage.js     saved machines and share links
   js/main.js        boot, camera, input, modes, menu, library, walkthrough, files
   machines/         the example machines, as saved files
   test/scene.mjs    the part system: round trip, every part, every slider, files, storage
-  test/levers.mjs   Summer Fantasy's levers still play once made adjustable
+  test/levers.mjs   the sculpture's levers still play once made adjustable
+  test/audio.mjs    every voice, hit and tap makes a sound; the mixer reaches each
   test/stress.mjs   10-minute headless stress test of the original
   test/throw.mjs    throws balls around at random, the way a player would
   test/ui.mjs       clicks, drags and edits every part in a real browser (?selftest)
+  test/make-ode.mjs builds the Ode to Joy example, block by block
+  test/stamp.mjs    gives each script a version, so updates never mix (see below)
   test/follow.mjs   follow one ball along a route (debugging)
   test/sweep.mjs    compare tunings (debugging)
   PRIMITIVES.md     what every part is made of
@@ -36,7 +46,7 @@ image or sound files.
 
 A machine is a list of parts (`scene.parts`), saved as JSON. `compile(scene)`
 in `js/scene.js` turns that list into the layout the engine runs: rails,
-rotors, coils, funnels, solids, the lift and ball drops. Summer Fantasy is
+rotors, coils, funnels, solids, the lift and ball drops. The sculpture is
 itself a list of parts (`fromLayout` reads it off `layout.js`), and compiling
 it gives back the hand-traced layout exactly, which `test/scene.mjs` checks.
 So editing the original and building from blank are the same thing.
@@ -56,7 +66,7 @@ controls that every part using it shares. `PRIMITIVES.md` has the full list.
 | coil   | spiral, the whisk's tube               | turns, height, width, lean, winding, time      |
 | basket | basket, the whisk's cone               | width, depth, tilt, prongs, throat, soak, centring |
 | body   | lever, pendulum, seesaw, spinner, dumper, flipper | arms or plank or paddles, limits, friction, weights |
-| solid  | bell / bumper, pad, chime tube, string, band bumper | size, tilt, bounce, grip, kick, tension |
+| solid  | bell / bumper, pad (gong included), chime tube, string, band bumper, piano keys, horn | size, tilt, bounce, grip, kick, tension |
 | other  | portal, chain lift, ball drop, ball    | channel and exit, speed, interval              |
 
 The inspector has up to three tabs. **Physics** always runs in the same order:
@@ -65,7 +75,7 @@ what kind it is, its shape, how it moves, its ends, what it is mounted on.
 its colour, glow and hit effect. The tests check the order and the units.
 
 A lever is one pivot with any number of arms, each with an angle, a length and
-something on the end: a hook, cup, post, striker or weight. Summer Fantasy's
+something on the end: a hook, cup, post, striker or weight. The sculpture's
 own three levers are stored as traced from the photograph; "Make it
 adjustable" turns one into arms that swing the same way.
 
@@ -76,8 +86,26 @@ to. Straight track: the Track tool (T) lays one with a drag, angles lock to 5°
 steps with Shift (and on their own within 1.5°), and the inspector takes exact
 numbers. A loop's inspector says whether it can loop from a standing start.
 
-The page opens on a blank machine in Build mode. Summer Fantasy and four
-smaller machines are under Examples in the menu.
+The page opens in Build mode with a ball drop, a straight track and 2 balls.
+The George Rhoads Sculpture and five smaller machines are under Examples in the
+menu.
+
+## Making music
+
+- **Key and scale** (menu). Note menus keep to it, new instruments pick notes
+  from its chord, and one button moves every note onto it. Off by default.
+- **Tune** (U, or the note button). Every part that sounds, in one list: its
+  note, its sound and its volume. Notes light up as they play.
+- **Beat grid** (menu). Lines show where a falling ball is on each beat. The
+  dotted ghost ball runs the machine ahead of time: a green mark lands on the
+  beat, an amber one shows how far off it is. With the grid on, a drop only
+  lets balls go on its own beat.
+- **Mixer** (menu). Levels for everything, the reverb, and four families of
+  sound, saved with the machine.
+
+A drop's Wobble gives each ball a small random push. Set it to 0 and every ball
+falls the same way, which a tune needs. *Ode to Joy* in Examples does this: one
+ball, fifteen marimba blocks, every note within 2 ms of the beat.
 
 ## Saving and sharing
 
@@ -95,7 +123,7 @@ a link or a file.
 ## Physics
 
 New machines run on Real physics: tracks, baskets and coils don't pull balls
-in. Summer Fantasy runs Tuned, which guides balls so that it never jams, and
+in. The George Rhoads Sculpture runs Tuned, which guides balls so that it never jams, and
 only it (or an old machine saved that way) offers the choice.
 
 ## Test
@@ -105,7 +133,13 @@ npm run stress   # 10 minutes of the original: must print PASS
 npm run throw    # random throws: must print PASS
 npm run scene    # the part system: must print PASS
 npm run levers   # stored levers against adjustable ones: must print PASS
+npm run audio    # every sound can be heard: must print PASS
+npm run stamp    # after changing anything in js/, before committing
 ```
+
+The host lets browsers keep a file for ten minutes, so a visit just after an
+update could run new scripts beside old ones. `npm run stamp` writes a version
+for each script into `index.html`, and `npm run scene` fails if it is behind.
 
 The stress test must show no ball lost and none respawned by the watchdog. Try
 `--balls 6` to `--balls 40` too; the game lets the player pick anything in that
@@ -119,11 +153,11 @@ storage, so it never touches saved machines.
 
 | Option | What it does |
 |---|---|
-| `?summer` | opens Summer Fantasy |
+| `?summer` | opens the George Rhoads Sculpture |
 | `?play`, `?build` | starts in that mode |
 | `?fps` | shows the frame rate |
 | `?selftest` | runs the browser checks |
-| `?ref=<image url>&alpha=0.5` | draws a reference image over Summer Fantasy at photo scale (1737 x 1158) |
+| `?ref=<image url>&alpha=0.5` | draws a reference image over the sculpture at photo scale (1737 x 1158) |
 
 Reference images live in `_ref/`, which is excluded from git and must never be
 committed.

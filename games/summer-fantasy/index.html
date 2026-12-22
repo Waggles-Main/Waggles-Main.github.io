@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Summer Fantasy &mdash; Daddy Waggles</title>
-<meta name="description" content="A playable kinetic ball machine, after George Rhoads' Summer Fantasy. Play it, or pull it apart and build your own: tracks, spirals, bells, a chime, a harp and a chain lift.">
+<title>Ballz &mdash; Daddy Waggles</title>
+<meta name="description" content="Ballz: build kinetic ball machines that make music, from tracks, spirals, levers, bells, keys, horns and strings, or play the George Rhoads Sculpture.">
 <meta name="theme-color" content="#f4f3ef">
 <style>
   :root{--paper:#f4f3ef;--ink:#1c1c1e;--dim:#6b6a66;--rule:#dddad0;--accent:#ff5722;--ok:#10b981;
@@ -55,7 +55,7 @@
   #phys[aria-pressed=false]{color:#6b7280}
   body[data-tool=draw] canvas{cursor:crosshair}
   #top #sound.off{color:var(--dim)}
-  #count{min-width:1.8rem;text-align:center;font:600 13px var(--mono)}
+  #count,#count-b{min-width:1.8rem;text-align:center;font:600 13px var(--mono)}
   .paused .i-pause,.i-play{display:none}
   .paused .i-play{display:block}
   #sound .i-off{display:none}
@@ -65,7 +65,7 @@
 
   #credit{position:fixed;right:max(.8rem,env(safe-area-inset-right));bottom:calc(max(.6rem,env(safe-area-inset-bottom)) + .7rem);
     font-size:11px;color:#8f8c84;max-width:15rem;text-align:right;line-height:1.35;pointer-events:none}
-  body[data-mode=build] #credit{display:none}
+  body[data-mode=build] #credit,#credit[hidden]{display:none}
 
   #hint{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(max(.6rem,env(safe-area-inset-bottom)) + 4.4rem);
     padding:.6rem 1rem;border-radius:999px;font-size:13px;white-space:nowrap;transition:opacity .6s ease}
@@ -199,6 +199,23 @@
   #m-from{flex:1;height:36px;border:1px solid var(--rule);border-radius:10px;padding:0 .5rem;font:600 13px var(--sans);background:#faf9f6}
   .beatrow{display:flex;align-items:center;gap:.5rem;margin-top:.5rem;font-size:12.5px;color:var(--dim)}
   #m-beat-sec .seg{margin-top:.5rem}
+  .msel{flex:1;height:38px;border:1px solid var(--rule);border-radius:10px;padding:0 .5rem;font:600 13px var(--sans);background:#faf9f6}
+  .msel:disabled{opacity:.5}
+  .mixrow{display:grid;grid-template-columns:9.5rem 1fr 2.9rem;align-items:center;gap:.6rem;font-size:12.5px;color:var(--ink);height:32px}
+  .mixrow input{width:100%;accent-color:var(--accent)}
+  .mixrow output{font:600 12px var(--mono);color:var(--dim);text-align:right}
+  #tune-scale{font-size:12px;color:var(--dim);line-height:1.4;margin:0 0 .6rem}
+  .tune-row{display:grid;grid-template-columns:32px minmax(0,1fr) 5rem;gap:.3rem .5rem;align-items:center;padding:.45rem .35rem;border-top:1px solid var(--rule);border-radius:0}
+  .tune-row.on{box-shadow:inset 3px 0 0 var(--accent)}
+  .tune-play{grid-row:1/3;width:32px;height:32px;border-radius:50%;border:1px solid var(--rule);display:grid;place-items:center;background:#fff}
+  .tune-play:hover{background:#f6f5f1}
+  .tune-play .i{width:14px;height:14px}
+  .tune-name{text-align:left;font-size:13.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;height:30px}
+  .tune-name:hover{text-decoration:underline}
+  .tune-row select{height:32px;border:1px solid var(--rule);border-radius:8px;padding:0 .35rem;font:600 12.5px var(--sans);background:#faf9f6;min-width:0}
+  .tune-row select[data-k=note]{font-family:var(--mono)}
+  .tune-none{font:600 12px var(--mono);color:var(--dim);text-align:center}
+  .tune-row input{width:100%;accent-color:var(--accent);min-width:0}
   #m-name,#comp-name,#comp-blurb{width:100%;height:42px;border:1px solid var(--rule);border-radius:12px;padding:0 .8rem;font:600 14px var(--sans);background:#faf9f6;-webkit-user-select:text;user-select:text}
   .keys{font-size:12px;color:var(--dim);line-height:1.7}
   .keys kbd{font:600 11px var(--mono);background:#f4f3ef;border:1px solid var(--rule);border-bottom-width:2px;border-radius:5px;padding:.05rem .35rem;color:var(--ink)}
@@ -252,6 +269,7 @@
     .grab{display:none}
     #top{max-width:none;margin:0;right:auto;min-width:32rem}
   }
+  @media (max-width:760px){ .only-wide{display:none!important} }
   @media (max-width:520px){
     #top .sub{display:none}
     .seg button{padding:0 .7rem}
@@ -273,7 +291,7 @@
   <a class="icon" href="/games/" aria-label="Back to games" title="Games">
     <svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
   </a>
-  <div class="title"><h1 id="name">Summer Fantasy</h1><span class="sub" id="sub">After George Rhoads</span></div>
+  <div class="title"><h1 id="name">Ballz</h1><span class="sub" id="sub">Ballz</span></div>
   <div class="seg" id="mode" role="group" aria-label="Mode">
     <button data-mode="play" aria-pressed="true">Play</button>
     <button data-mode="build" aria-pressed="false" title="Build (b)">Build</button>
@@ -287,7 +305,7 @@
   </button>
 </header>
 
-<p id="credit">After George Rhoads&rsquo; <i>Summer Fantasy</i> (Creative Machines). A fan tribute, not affiliated.</p>
+<p id="credit">The George Rhoads Sculpture is after his <i>Summer Fantasy</i> (Creative Machines). A fan tribute, not affiliated.</p>
 
 <div id="hint" class="glass">Tap a ball to follow it &middot; drag one to throw it &middot; tap a bell &middot; <b>Build</b> to change it</div>
 <div id="warn" hidden>Balls have nowhere to come from. Add a <b>Ball drop</b> or a <b>Chain lift</b>.</div>
@@ -310,7 +328,7 @@
   <button id="more" aria-label="More balls" title="More balls"><svg class="i" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
   <span class="sep"></span>
   <button id="view" aria-label="Fit to screen" title="Fit (0)"><svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
-  <button id="full" aria-label="Fullscreen" title="Fullscreen"><svg class="i" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></button>
+  <button id="full" aria-label="Fullscreen" title="Fullscreen"><svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></button>
 </nav>
 
 <nav id="build-dock" class="dock glass" aria-label="Build tools" hidden>
@@ -319,12 +337,17 @@
     <svg class="i i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor"/></svg>
   </button>
   <button id="reset-b" aria-label="Reset" title="Reset: every ball back to the start (r)"><svg class="i" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
+  <span class="sep only-wide"></span>
+  <button id="less-b" class="only-wide" aria-label="Fewer balls" title="Fewer balls"><svg class="i" viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button>
+  <span id="count-b" class="only-wide" title="Balls">2</span>
+  <button id="more-b" class="only-wide" aria-label="More balls" title="More balls"><svg class="i" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button>
   <span class="sep"></span>
   <button id="undo" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg class="i" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
   <button id="redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg class="i" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
   <span class="sep"></span>
   <button id="add" class="primary" title="Add a part (a)"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Parts</button>
   <span class="sep"></span>
+  <button id="tune" aria-pressed="false" aria-label="Tune" title="Tune: every part that makes a sound, in one list (u)"><svg class="i" viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></button>
   <button id="grid" aria-pressed="false" aria-label="Snap to grid" title="Snap to grid (g)"><svg class="i" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 12h16M12 4v16"/></svg></button>
   <button id="phys" title="Physics: Real simulates everything; Tuned catches and guides balls so nothing jams (p)"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2" fill="currentColor"/><ellipse cx="12" cy="12" rx="9" ry="3.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(120 12 12)"/></svg><span id="phys-t">Real</span></button>
   <button id="bounds" aria-pressed="false" aria-label="Show physical bounds" title="Show what every part is made of, physically (o)"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3" stroke-dasharray="3 2.5"/><circle cx="12" cy="12" r="3.5"/></svg></button>
@@ -383,6 +406,15 @@
   </div>
 </section>
 
+<section id="sheet-tune" class="sheet" hidden aria-label="Tune">
+  <div class="grab"></div>
+  <header><h2>Tune</h2><button class="icon close" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body">
+    <p class="note" id="tune-scale"></p>
+    <div id="tune-list"></div>
+  </div>
+</section>
+
 <section id="sheet-menu" class="sheet" hidden aria-label="Menu">
   <div class="grab"></div>
   <header><h2>Machines</h2><button class="icon close" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
@@ -397,7 +429,7 @@
         <button id="m-lib" class="ghost">My machines</button>
         <button id="m-examples" class="ghost">Examples</button>
         <button id="m-blank" class="ghost">Blank</button>
-        <button id="m-summer" class="ghost">Summer Fantasy</button>
+        <button id="m-summer" class="ghost">George Rhoads Sculpture</button>
         <button id="m-tour" class="ghost">Show me how</button>
       </div>
       <p class="note">Every machine has its own slot and saves on this device as you go.</p>
@@ -429,16 +461,27 @@
       <div class="row" style="margin-top:.5rem"><button id="m-every" class="ghost">Drop one ball per bar</button></div>
       <p class="note" id="m-beat-note"></p>
     </div>
+    <div class="msec" id="m-music-sec">
+      <h3>Key &amp; scale</h3>
+      <div class="beatrow"><select id="m-key" class="msel" aria-label="Key"></select><select id="m-scale" class="msel" aria-label="Scale"></select></div>
+      <div class="row" style="margin-top:.5rem"><button id="m-fit" class="ghost">Fit every note to the scale</button></div>
+      <p class="note" id="m-music-note"></p>
+    </div>
+    <div class="msec" id="m-mix-sec">
+      <h3>Mixer</h3>
+      <div id="m-mix"></div>
+      <div class="row" style="margin-top:.4rem"><button id="m-mix-reset" class="ghost">Reset the mix</button></div>
+    </div>
     <div class="msec keys">
       <h3>Keys</h3>
       <kbd>Space</kbd> pause (or hold + drag to pan) &middot; middle / right-drag pan &middot; <kbd>B</kbd> build &middot; <kbd>A</kbd> add a part (<kbd>/</kbd> search, <kbd>Enter</kbd> add, <kbd>Esc</kbd> clear) &middot; <kbd>Del</kbd> delete &middot;
       <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo &middot; <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>X</kbd>/<kbd>V</kbd> copy, cut, paste &middot; <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate &middot;
       <kbd>Q</kbd>/<kbd>E</kbd> turn 15&deg; (<kbd>Shift</kbd> 1&deg;) &middot; <kbd>F</kbd> flip &middot;
-      <kbd>G</kbd> grid &middot; hold <kbd>Alt</kbd> to pause alignment guides &middot; <kbd>O</kbd> physical bounds &middot; arrows nudge &middot; <kbd>0</kbd> fit &middot; <kbd>R</kbd> reset &middot; <kbd>M</kbd> sound &middot;
+      <kbd>G</kbd> grid &middot; hold <kbd>Alt</kbd> to pause alignment guides &middot; <kbd>O</kbd> physical bounds &middot; <kbd>U</kbd> tune &middot; arrows nudge &middot; <kbd>0</kbd> fit &middot; <kbd>R</kbd> reset &middot; <kbd>M</kbd> sound &middot;
       <kbd>T</kbd> draw a track &middot; hold <kbd>Shift</kbd> to lock angles &middot;
       drag empty space to box select (<kbd>Shift</kbd>+drag to add, <kbd>Shift</kbd>+click to pick several) &amp; save to <b>My Components</b> &middot; <kbd>Ctrl</kbd>+<kbd>A</kbd> pick all<span id="help-phys" hidden> &middot; <kbd>P</kbd> real or tuned physics</span>
     </div>
-    <p class="fine">After George Rhoads&rsquo; <i>Summer Fantasy</i> (Creative Machines). A fan tribute, not affiliated.</p>
+    <p class="fine">The George Rhoads Sculpture is after his <i>Summer Fantasy</i> (Creative Machines). A fan tribute, not affiliated.</p>
   </div>
 </section>
 
@@ -482,6 +525,9 @@
 <input type="file" id="comp-file" accept="application/json,.json" hidden>
 <div id="fps" hidden></div>
 
-<script type="module" src="js/main.js"></script>
+<!-- versions: node test/stamp.mjs -->
+<script type="importmap">{"imports":{"./js/audio.js":"./js/audio.js?v=4bc1ebdb","./js/beat.js":"./js/beat.js?v=ba06ed52","./js/editor.js":"./js/editor.js?v=310260bf","./js/engine.js":"./js/engine.js?v=c7fb4f9a","./js/ghost.js":"./js/ghost.js?v=35ff75d5","./js/layout.js":"./js/layout.js?v=72ec0236","./js/music.js":"./js/music.js?v=551ec755","./js/scene.js":"./js/scene.js?v=038c9083","./js/storage.js":"./js/storage.js?v=22caa031","./js/studio.js":"./js/studio.js?v=cdf8a6b2","./js/tune.js":"./js/tune.js?v=6555b58f"}}</script>
+<script type="module" src="js/main.js?v=5014b296"></script>
+<!-- /versions -->
 </body>
 </html>

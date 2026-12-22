@@ -5,6 +5,7 @@
 // touches it on that beat.
 
 import { G, DT, BALL_R, DRAG } from './engine.js';
+import { hornShape } from './scene.js';
 
 export const BEAT_DEFAULT = { on: false, bpm: 120, bar: 4, sub: 4, from: null };
 
@@ -51,7 +52,9 @@ export function beatLines(scene, depth = 2600) {
 export function soundRef(p) {
   if (p.type === 'string' && p.pts) return [(p.pts[0][0] + p.pts[1][0]) / 2, (p.pts[0][1] + p.pts[1][1]) / 2 - 1.5];
   if (p.type === 'bell') return [p.x, p.y - (p.r ?? 28)];
-  if (p.type === 'pad' && !p.pts) return [p.x ?? p.cx, (p.y ?? p.top) - (p.style === 'cymbal' ? 6 : 0)];
+  if (p.type === 'pad' && !p.pts) return [p.x ?? p.cx, (p.y ?? p.top) - (p.style === 'gong' ? p.w / 2 : p.style === 'cymbal' ? 6 : 0)];
+  if (p.type === 'keys') return [p.x, p.y - 2];
+  if (p.type === 'horn') { const h = hornShape(p); return [h.bulb[0], h.bulb[1] - h.r]; }
   return null;
 }
 

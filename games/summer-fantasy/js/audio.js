@@ -1,10 +1,14 @@
-// Procedural sound for Summer Fantasy. Web Audio only, no sound files:
+// Procedural sound for Ballz. Web Audio only, no sound files:
 // two steel bells and a brass chime from inharmonic partials, a wood block,
 // a ten-rod harp tuned to a pentatonic scale, clicks and clacks of balls on
 // wire, whisk twangs, the hum of balls rolling and the lift motor.
 
 const PENTA = [0, 2, 4, 7, 9];
 const midi = n => 440 * Math.pow(2, (n - 69) / 12);
+// the harp's rods: the tall ones on the left are the low notes
+export const harpNote = i => 72 + 12 * Math.floor(i / 5) + PENTA[i % 5];
+// a wider gong is a lower one
+const gongHz = (w = 90) => 130 * (90 / w) ** 0.7;
 
 // How many notes may ring at once. Past that, the oldest note in the pool
 // fades out fast to make room: a new note is never dropped, so a tune played
@@ -13,8 +17,21 @@ const midi = n => 440 * Math.pow(2, (n - 69) / 12);
 const POOL = { music: 48, fx: 24 };
 const QUIET = 0.0006;            // a partial stops once it has decayed to this
 
+// which slider of the mixer a sound sits under. The outermost one counts, so a
+// drum's hiss is still the drum
+const FAMILY = {
+  bell: 'bells', chime: 'bells', bumper: 'bells', horn: 'bells',
+  wood: 'drums', drum: 'drums', rim: 'drums', cymbal: 'drums', thock: 'drums', band: 'drums', clap: 'drums', cowbell: 'drums', tambourine: 'drums', gong: 'drums',
+  string: 'strings', harp: 'strings',
+  twang: 'machine', tick: 'machine', clack: 'machine', clunk: 'machine', snap: 'machine', portal: 'machine',
+};
+const VOICE_FAMILY = { wood: 'drums', tom: 'drums', snare: 'drums', kick: 'drums', hat: 'drums', clap: 'drums', cowbell: 'drums', tambourine: 'drums', gong: 'drums', pluck: 'strings' };
+const FLAT = { master: 1, reverb: 1, bells: 1, drums: 1, strings: 1, machine: 1 };
+
 export class Sound {
   constructor() {
+    this.mix = { ...FLAT };
+    this.fam = null;
     this.ctx = null;
     this.enabled = true;       // wanted on; actually starts at the first tap
     this.paused = false;
@@ -39,12 +56,12 @@ export class Sound {
     this.limiter = ctx.createDynamicsCompressor();
     this.limiter.threshold.value = -12; this.limiter.knee.value = 6; this.limiter.ratio.value = 12;
     this.limiter.attack.value = 0.002; this.limiter.release.value = 0.2;
-    this.master = ctx.createGain(); this.master.gain.value = this.enabled ? 0.85 : 0;
+    this.master = ctx.createGain(); this.master.gain.value = this.enabled ? 0.85 * this.mix.master : 0;
     this.master.connect(this.limiter); this.limiter.connect(ctx.destination);
 
     this.dry = ctx.createGain(); this.dry.connect(this.master);
     this.verb = ctx.createConvolver(); this.verb.buffer = this.impulse(2.4, 2.8);
-    this.wet = ctx.createGain(); this.wet.gain.value = 0.32;
+    this.wet = ctx.createGain(); this.wet.gain.value = 0.32 * this.mix.reverb;
     this.verb.connect(this.wet); this.wet.connect(this.master);
 
     this.noise = this.makeNoise(2);
@@ -57,12 +74,21 @@ export class Sound {
     this.enabled = on;
     if (this.ctx) {
       const g = this.master.gain, t = this.ctx.currentTime;
-      g.cancelScheduledValues(t); g.setTargetAtTime(on ? 0.85 : 0, t, 0.05);
+      g.cancelScheduledValues(t); g.setTargetAtTime(on ? 0.85 * this.mix.master : 0, t, 0.05);
       if (on && this.ctx.state !== 'running') this.ctx.resume();
     }
     this.onchange && this.onchange();
   }
   setPaused(p) { this.paused = p; }
+  setMix(mix) {
+    this.mix = { ...FLAT, ...mix };
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    if (this.enabled) this.master.gain.setTargetAtTime(0.85 * this.mix.master, t, 0.03);
+    this.wet.gain.setTargetAtTime(0.32 * this.mix.reverb, t, 0.03);
+  }
+  // play something under a family's slider
+  as(fam, fn) { const was = this.fam; this.fam = was || fam; try { return fn(); } finally { this.fam = was; } }
 
   get live() { return this.ctx && this.enabled && this.ctx.state === 'running'; }
 
@@ -125,7 +151,7 @@ export class Sound {
 
   out(x, y, gain, wet = 1) {
     const ctx = this.ctx, { pan, g } = this.place(x ?? 868, y ?? 580);
-    const gn = ctx.createGain(); gn.gain.value = gain * g * (this.scale ?? 1);
+    const gn = ctx.createGain(); gn.gain.value = gain * g * (this.scale ?? 1) * this.mix[this.fam || 'machine'];
     let node = gn;
     if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = pan; gn.connect(p); node = p; }
     node.connect(this.dry);
@@ -361,8 +387,7 @@ export class Sound {
 
   harp(i, x, y, v) {
     if (!this.allow('harp' + i, 0.03)) return;
-    // the tall rods on the left are the low notes
-    const n = 72 + 12 * Math.floor(i / 5) + PENTA[i % 5];
+    const n = harpNote(i);
     const a = 0.09 * Math.min(1, 0.3 + v);
     this.modal(x, y, midi(n), [[1, 1, 0.9], [2, 0.12, 0.4], [6.27, 0.1, 0.12]], a, { tick: { f: 4000, q: 1, dur: 0.008, a: 0.3 } });
   }
@@ -450,7 +475,10 @@ export class Sound {
         else if (e.mat === 'bumper') this.bumper(e.x, e.y, v / 1200, e.note, 'bumper:' + e.id);
         else if (e.mat === 'band') this.band(e.x, e.y, v / 1400, 'band:' + e.id);
         else if (e.mat === 'post') this.tick(e.x, e.y, v / 900, 1500, 'post');
-        else if (e.mat === 'flipper') this.band(e.x, e.y, v / 2200, 'flipper');
+        else if (e.mat === 'flipper') this.as('machine', () => this.band(e.x, e.y, v / 2200, 'flipper'));
+        else if (e.mat === 'key') this.voice('piano', e.note, e.x, e.y, Math.min(1, v / 700), 'key:' + e.id);
+        else if (e.mat === 'horn') this.horn(e.note, e.x, e.y, v / 700, 'horn:' + e.id);
+        else if (e.mat === 'gong') this.gong(e.x, e.y, v / 1000, gongHz(e.snd && e.snd.size), 'gong:' + e.id);
         else if (e.mat === 'pad') this.thock(e.x, e.y, v / 900);
         else if (e.mat === 'whisk') this.twang(e.x, e.y, v / 900, (e.x | 0) % 7);
         else if (e.mat === 'plate') this.clunk(e.x, e.y, v / 1200);
@@ -488,20 +516,24 @@ export class Sound {
     const vol = V.vol ?? 1;
     const vel = e.type === 'limit' ? (e.struck ? null : Math.min(1, e.speed / 3))
       : e.type === 'spawn' ? 0.55 : e.type === 'portal' ? 0.65 : e.type === 'flip' ? (e.up ? 0.6 : null)
-      : ['hit', 'land', 'kick', 'catch', 'click', 'twang'].includes(e.type) ? Math.min(1, (e.speed || 300) / 800) : undefined;
+      : ['hit', 'land', 'kick', 'catch', 'click', 'twang', 'harp'].includes(e.type) ? Math.min(1, (e.speed || 300) / 800) : undefined;
     if (!V.name || V.name === 'natural' || vel === undefined) {
       this.scale = vol; try { this.event(e); } finally { this.scale = 1; }
       return;
     }
     if (vel === null) return;
     const x = e.x ?? e.x2 ?? (e.rotor && e.rotor.px) ?? 0, y = e.y ?? e.y2 ?? (e.rotor && e.rotor.py) ?? 0;
+    // a row of keys or rods keeps its own notes, whatever plays them
+    const own = V.multi ? (e.type === 'harp' ? harpNote(e.i) : e.note) : null;
     this.scale = vol;
-    try { this.voice(V.name, V.note ?? 72, x, y, vel, 'v:' + id); } finally { this.scale = 1; }
+    try { this.voice(V.name, own ?? V.note ?? 72, x, y, vel, 'v:' + id + (own ?? '')); } finally { this.scale = 1; }
   }
 
-  voice(name, note, x, y, v, key = 'v:' + name + note) {
+  voice(name, note, x, y, v, key = 'v:' + name + note) { this.as(VOICE_FAMILY[name] || 'bells', () => this.speak(name, note, x, y, v, key)); }
+  speak(name, note, x, y, v, key) {
     if (!this.live || name === 'silent') return;
     if (!this.allow(key, 0.045)) return;
+    key += '~';   // the instrument below keeps its own gap; the same key twice would mute it
     const f = midi(note), a = Math.min(1, 0.25 + v);
     // low notes ring longer, high ones shorter
     const k = Math.min(1.6, Math.max(0.35, Math.sqrt(330 / f)));
@@ -534,9 +566,56 @@ export class Sound {
       case 'kick': this.synth(x, y, 'sine', 150, 0.5 * a, 0.14, { to: 42, glide: 0.09, click: 0.35 }); break;
       case 'hat': this.noiseBurst(x, y, 8500, 0.7, 0.05 + 0.03 * v, 0.28 * a, 0.15, 'highpass'); break;
       case 'clap': this.clap(x, y, a); break;
+      case 'horn': this.horn(note, x, y, v, key); break;
+      case 'cowbell': this.cowbell(note, x, y, v, key); break;
+      case 'tambourine': this.tambourine(x, y, v, key); break;
+      case 'gong': this.gong(x, y, v, f / 4, key); break;
       case 'blip': this.synth(x, y, 'square', f, 0.07 * a, 0.09, { lowpass: f * 5 }); break;
       default: this.tick(x, y, v, 2000, key);
     }
+  }
+
+  // a squeeze-bulb horn: two reeds through the horn's own resonance, the pitch
+  // sagging into the note as the bulb is squeezed and dropping off as it fills
+  horn(note, x, y, v, key = 'horn' + note) {
+    if (!this.allow(key, 0.09)) return;
+    const ctx = this.ctx, t = ctx.currentTime + 0.002, f = midi(note), a = 0.2 * Math.min(1, 0.35 + v), hold = 0.13 + 0.1 * Math.min(1, v);
+    const n = this.begin('music', x, y, a, 0.35), g = ctx.createGain(), end = t + hold + 0.16;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = Math.min(3200, f * 2.6); bp.Q.value = 0.9;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = Math.min(6000, f * 7);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + 0.014); g.gain.setValueAtTime(1, t + hold); g.gain.exponentialRampToValueAtTime(0.001, end);
+    for (const k of [1, 1.007]) {
+      const o = ctx.createOscillator(); o.type = 'sawtooth';
+      o.frequency.setValueAtTime(f * k * 1.14, t); o.frequency.exponentialRampToValueAtTime(f * k, t + 0.045);
+      o.frequency.setValueAtTime(f * k, t + hold); o.frequency.exponentialRampToValueAtTime(f * k * 0.93, end);
+      o.connect(bp); o.start(t); o.stop(end + 0.02); n.srcs.push(o);
+    }
+    bp.connect(lp); lp.connect(g); g.connect(n.gn); n.end = end + 0.02;
+  }
+  // two square waves a sour fifth apart, damped fast: a bell with no clapper
+  cowbell(note, x, y, v, key = 'cowbell') {
+    if (!this.allow(key, 0.045)) return;
+    const ctx = this.ctx, t = ctx.currentTime + 0.002, f = midi(note), a = 0.15 * Math.min(1, 0.3 + v);
+    const n = this.begin('music', x, y, a, 0.3), g = ctx.createGain(), bp = ctx.createBiquadFilter(), stop = t + 0.5;
+    bp.type = 'bandpass'; bp.frequency.value = Math.min(6000, f * 2.4); bp.Q.value = 1.1;
+    g.gain.setValueAtTime(1, t); g.gain.setTargetAtTime(0.35, t + 0.002, 0.012); g.gain.setTargetAtTime(0, t + 0.05, 0.09);
+    for (const k of [1, 1.482]) { const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = f * k; o.connect(bp); o.start(t); o.stop(stop); n.srcs.push(o); }
+    bp.connect(g); g.connect(n.gn); n.end = stop;
+  }
+  // a slap and a spray of little jingles
+  tambourine(x, y, v, key = 'tamb') {
+    if (!this.allow(key, 0.045)) return;
+    const a = 0.2 * Math.min(1, 0.3 + v);
+    this.modal(x, y, 5200, [[1, 0.5, 0.11], [1.19, 0.45, 0.13], [1.43, 0.4, 0.1], [1.71, 0.3, 0.08], [2.07, 0.2, 0.06]], a * 0.35, { wet: 0.4 });
+    this.noiseBurst(x, y, 7600, 0.8, 0.13 + 0.06 * v, a * 0.9, 0.35, 'highpass');
+    this.noiseBurst(x, y, 420, 1, 0.03, a * 0.8, 0.2, 'lowpass');
+  }
+  // a big bronze plate: low, unrelated tones that swell before they fade
+  gong(x, y, v, f0 = 120, key = 'gong') {
+    if (!this.allow(key, 0.08)) return;
+    const a = 0.2 * Math.min(1, 0.3 + v);
+    this.modal(x, y, f0, [[1, 1, 2.6], [1.47, 0.62, 2.2], [2.09, 0.5, 1.8], [2.71, 0.42, 1.5], [3.46, 0.34, 1.1], [4.93, 0.24, 0.8], [6.38, 0.15, 0.5]], a, { attack: 0.018 + 0.02 * (1 - Math.min(1, v)), wet: 0.9 });
+    this.noiseBurst(x, y, 380, 0.7, 0.09, a * 0.7, 0.4, 'lowpass');
   }
 
   // one oscillator with a fast attack and a decay, its pitch gliding if asked
@@ -581,6 +660,9 @@ export class Sound {
     else if (inst.what === 'cymbal') this.cymbal(inst.x, inst.y, 0.8, inst.snd, 'cym:' + inst.id);
     else if (inst.what === 'string') this.string(inst.note, inst.x, inst.y, 0.8, inst.snd, 'str:' + inst.id);
     else if (inst.what === 'harp') this.harp(inst.i, inst.x, inst.y, 1);
+    else if (inst.what === 'key') this.voice('piano', inst.note, inst.x, inst.y, 0.8, 'key:' + inst.id);
+    else if (inst.what === 'horn') this.horn(inst.note, inst.x, inst.y, 0.8, 'horn:' + inst.id);
+    else if (inst.what === 'gong') this.gong(inst.x, inst.y, 0.8, gongHz(inst.snd && inst.snd.size), 'gong:' + inst.id);
     else if (inst.what.startsWith('pad')) this.thock(inst.x, inst.y, 1);
   }
 
@@ -599,12 +681,12 @@ export class Sound {
       roll += w * w * g; wx += b.x * w * w * g;
     }
     const running = dt > 0 && !this.paused;
-    const rg = running ? Math.min(0.3, roll * 0.16) : 0;
+    const rg = running ? Math.min(0.3, roll * 0.16) * this.mix.machine : 0;
     this.rollGain.gain.setTargetAtTime(rg, t, 0.06);
     this.rollFilter.frequency.setTargetAtTime(500 + Math.min(1400, roll * 220), t, 0.1);
     if (this.rollPan && roll > 0) this.rollPan.pan.setTargetAtTime(this.place(wx / roll, 580).pan, t, 0.1);
     const lift = world.lift;
-    const mg = running && lift ? 0.022 * this.place(lift.top[0], (lift.top[1] + lift.bottom[1]) / 2).g : 0;
+    const mg = running && lift ? 0.022 * this.place(lift.top[0], (lift.top[1] + lift.bottom[1]) / 2).g * this.mix.machine : 0;
     this.motorGain.gain.setTargetAtTime(mg, t, 0.15);
     if (this.motorPan && lift) this.motorPan.pan.setTargetAtTime(this.place(lift.top[0], (lift.top[1] + lift.bottom[1]) / 2).pan, t, 0.2);
 
@@ -618,4 +700,10 @@ export class Sound {
       this.coilPhase.set(b, turn);
     }
   }
+}
+
+// every instrument plays under its family's slider
+for (const [name, fam] of Object.entries(FAMILY)) {
+  const play = Sound.prototype[name];
+  Sound.prototype[name] = function (...args) { return this.as(fam, () => play.apply(this, args)); };
 }

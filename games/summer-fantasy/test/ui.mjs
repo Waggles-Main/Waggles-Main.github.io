@@ -408,9 +408,72 @@ export async function run(SF) {
     editor.select(p.id); editor.nudge(5, 0); app.rebuild();
     const cid = app.scene.id, nm = app.scene.name;
     editor.undo(); app.rebuild();
-    ok(!!cid && app.scene.id === cid && nm === 'Summer Fantasy copy' && app.scene.name === nm, 'save slot: a changed Summer Fantasy stays one copy when undone');
+    ok(!!cid && app.scene.id === cid && nm === 'George Rhoads Sculpture copy' && app.scene.name === nm, 'save slot: a changed sculpture stays one copy when undone');
   } catch (err) {
     ok(false, `save slot test threw: ${err && err.message ? err.message : err}`);
+  }
+
+  // It opens on something to play with
+  try {
+    const st = PRESETS.starter();
+    ok(st.parts.map(p => p.type).join() === 'drop,track' && st.balls === 2, 'starter: a drop, a straight track and 2 balls');
+    app.load(st, { balls: st.balls, warm: 0 }); document.querySelector('#mode [data-mode=build]').click(); app.rebuild();
+    const shown = () => document.getElementById('count-b').textContent;
+    ok(shown() === '2' && SF.world.balls.length === 2, 'starter: the Build bar says 2 balls, and there are 2');
+    const hi = editor.hi;
+    document.getElementById('more-b').click();
+    ok(shown() === '3' && document.getElementById('count').textContent === '3' && editor.hi === hi && app.scene.balls === 3, 'ball count: + adds one, in both bars, with no undo step');
+    editor.add('bell'); app.rebuild(); editor.undo(); app.rebuild();
+    ok(app.scene.balls === 3 && shown() === '3', 'ball count: undo leaves it alone');
+    document.getElementById('less-b').click();
+    ok(shown() === '2' && SF.world.balls.length === 2, 'ball count: minus takes one away');
+  } catch (err) {
+    ok(false, `starter test threw: ${err && err.message ? err.message : err}`);
+  }
+
+  // Tune: every instrument in one list, in step with the inspector
+  try {
+    const s = PRESETS.blank(); s.beat = { on: true, bpm: 120, bar: 4, sub: 4, from: null };
+    app.load(s, { balls: 1, warm: 0 });
+    const mk = (type, x, y) => { editor.add(type); const p = app.scene.parts.at(-1); p.x = x; p.y = y; return p.id; };
+    mk('drop', 300, 100); const bell = mk('bell', 300, 420), horn = mk('horn', 600, 420); mk('track', 900, 700);
+    editor.commit(); app.rebuild();
+    if (!app.tune.open) document.getElementById('tune').click();
+    const rows = () => [...document.querySelectorAll('#sheet-tune [data-id]')];
+    ok(app.tune.open && rows().map(r => r.dataset.id).sort().join() === [bell, horn].sort().join(), 'Tune: lists every part that sounds, and only those');
+    const row = rows().find(r => r.dataset.id === bell), sel = row.querySelectorAll('select')[0];
+    const hi = editor.hi, was = JSON.stringify(app.scene);
+    const pick = [...sel.options].find(o => !o.selected && /^\d+$/.test(o.value));
+    sel.value = pick.value; sel.dispatchEvent(new Event('change')); app.rebuild();
+    ok(editor.part(bell).note === +pick.value && editor.hi === hi + 1, 'Tune: a new note is one undo step');
+    editor.undo(); app.rebuild();
+    ok(JSON.stringify(app.scene) === was, 'Tune: and Undo takes it back exactly');
+    ok(+rows().find(r => r.dataset.id === bell).querySelectorAll('select')[0].value === editor.part(bell).note, 'Tune: the list follows Undo');
+    app.tune.toggle();
+    ok(!app.tune.open, 'Tune: closes');
+
+    // the ghost ball finds the bell under the drop, and goes with the beat grid
+    for (let i = 0; i < 40 && !(app.ghost && app.ghost.done); i++) await new Promise(r => setTimeout(r, 50));
+    if (document.visibilityState === 'visible') ok(!!app.ghost && app.ghost.done && app.ghost.hits.some(h => h.id === bell), 'ghost: finds the bell under the drop');
+  } catch (err) {
+    ok(false, `Tune test threw: ${err && err.stack ? err.stack : err}`);
+  }
+
+  // Key and scale, and the mixer, from the menu
+  try {
+    const s = PRESETS.blank(); app.load(s, { balls: 0, warm: 0 });
+    editor.add('bell'); app.scene.parts[0].note = 61; editor.commit(); app.rebuild();
+    const set = (id, v) => { const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); };
+    set('m-scale', 'major');
+    ok(app.scene.music && app.scene.music.scale === 'major' && app.scene.parts[0].note === 61, 'scale: choosing one moves nothing by itself');
+    const hi = editor.hi; document.getElementById('m-fit').click(); app.rebuild();
+    ok(app.scene.parts[0].note === 62 && editor.hi === hi + 1, 'scale: "Move notes" takes C# to D in one undo step');
+    const bells = document.querySelector('#m-mix [data-mix=bells]');
+    ok(!!bells, 'mixer: has a bells slider');
+    if (bells) { bells.value = '0.5'; bells.dispatchEvent(new Event('input')); bells.dispatchEvent(new Event('change'));
+      ok(app.scene.mix && Math.abs(app.scene.mix.bells - 0.5) < 1e-6 && Object.keys(app.scene.mix).length === 1, 'mixer: a level is saved with the machine, and only the one that moved'); }
+  } catch (err) {
+    ok(false, `music menu test threw: ${err && err.stack ? err.stack : err}`);
   }
 
   // A stored lever turns into arms, and Undo brings the stored one back
@@ -438,7 +501,7 @@ export async function run(SF) {
     const none = shown(); press();
     ok(none === 0 && app.scene.physics !== 'tuned', 'a new machine has no Tuned control, and P does nothing');
     app.load(PRESETS.summer(), { balls: 0, warm: 0 });
-    ok(shown() === 3, 'Summer Fantasy offers Real or Tuned');
+    ok(shown() === 3, 'the George Rhoads Sculpture offers Real or Tuned');
     const old = PRESETS.blank(); old.physics = 'tuned';
     app.load(old, { balls: 0, warm: 0 });
     const offered = shown() === 3; document.querySelector('#m-phys [data-v=real]').click();

@@ -1,11 +1,13 @@
 {
-  "name": "summer-fantasy",
+  "name": "ballz",
   "private": true,
   "type": "module",
   "scripts": {
     "stress": "node test/stress.mjs --minutes 10",
     "throw": "node test/throw.mjs 5",
     "scene": "node test/scene.mjs",
-    "levers": "node test/levers.mjs"
+    "levers": "node test/levers.mjs",
+    "audio": "node test/audio.mjs",
+    "stamp": "node test/stamp.mjs"
   }
 }

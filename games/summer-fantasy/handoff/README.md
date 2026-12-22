@@ -1,4 +1,9 @@
-# Summer Fantasy Studio: hand-off briefs
+# Ballz: hand-off briefs
+
+**2026-12-21: the app is now called Ballz**, and its showcase machine is the
+George Rhoads Sculpture. The briefs were written before that and say "Summer
+Fantasy" for both. The folder and address are unchanged. M1 to M4 are done and
+live. After changing anything in `js/`, run `npm run stamp`.
 
 One brief per milestone in [ROADMAP.md](../ROADMAP.md), written so another
 coding agent (Gemini) can pick one up cold. Written 2026-12-19 against commit

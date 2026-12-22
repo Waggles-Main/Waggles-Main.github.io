@@ -1,4 +1,4 @@
-// Physics for the Summer Fantasy ball machine.
+// Physics for Ballz.
 //
 // World units are pixels of the reference photo (about 24.7 px to the inch)
 // and seconds. No DOM in here, so the same code runs in the browser and in
@@ -928,7 +928,7 @@ export class World {
       const dx = b.x - rods[k];
       if (Math.abs(dx) < 4 && b.lastHarp !== k) {
         b.lastHarp = k;
-        this.events.push({ type: 'harp', i: k, x: rods[k], y: b.y, speed: Math.abs(b.v) });
+        this.events.push({ type: 'harp', id: r.id, i: k, x: rods[k], y: b.y, speed: Math.abs(b.v) });
       }
     }
   }
@@ -1103,7 +1103,7 @@ export class World {
       if (d2 >= rr * rr) return;
       const L = Math.sqrt(L2), Nx = -ey / L, Ny = ex / L;
       const sd = (b.x - qx) * Nx + (b.y - qy) * Ny;
-      const key = s.id || 'soft', mem = (b.soft || (b.soft = {}))[key];
+      const key = s.key || s.id || 'soft', mem = (b.soft || (b.soft = {}))[key];
       const live = !!mem && this.stepN - mem.n <= 4;
       const side = live ? mem.side : (sd >= 0 ? 1 : -1);
       if (!live && sp > 35) {
@@ -1335,7 +1335,7 @@ export class World {
   softSeg(b, ex, ey, L2, t, qx, qy, d2, rr, mat, rotor) {
     const L = Math.sqrt(L2), Nx = -ey / L, Ny = ex / L;
     const sd = (b.x - qx) * Nx + (b.y - qy) * Ny;
-    const key = mat.id || 'soft', mem = (b.soft || (b.soft = {}))[key];
+    const key = mat.key || mat.id || 'soft', mem = (b.soft || (b.soft = {}))[key];
     const live = !!mem && this.stepN - mem.n <= 3;
     if (mat.pass) {
       if (d2 >= rr * rr || ((t <= 0 || t >= 1) && d2 >= rr * rr)) return false;
@@ -1842,13 +1842,16 @@ World.prototype.spawnStep = function (dt) {
     if (sp.t > 0) continue;
     let b = null;
     for (const o of this.balls) if (o.state === 'wait' && o.spawn === sp.id && (!b || o.waitT < b.waitT)) b = o;
-    if (!b) continue;
+    // in time with the beat grid, a drop with no ball to hand sits this one out
+    // and lets the next go on its beat, not whenever one turns up
+    if (!b) { if (sp.inTime) sp.t += sp.every || 1.2; continue; }
     // let the last one clear the mouth first
     let clear = true;
     for (const o of this.balls) if (o.state !== 'wait' && Math.abs(o.x - sp.x) < 2 * BALL_R + 2 && Math.abs(o.y - sp.y) < 2 * BALL_R + 2) { clear = false; break; }
     if (!clear) continue;
-    b.state = 'free'; b.x = sp.x; b.y = sp.y; b.vx = (this.rand() - 0.5) * 12; b.vy = 30; b.still = 0;
-    sp.t = sp.every || 1.2;
+    b.state = 'free'; b.x = sp.x; b.y = sp.y; b.vx = (this.rand() - 0.5) * 2 * (sp.wobble ?? 6); b.vy = 30; b.still = 0;
+    // carry the part of a step left over, so the time between drops never drifts
+    sp.t = (sp.t > -1.5 * dt ? sp.t : 0) + (sp.every || 1.2);
     this.events.push({ type: 'spawn', id: sp.id, x: sp.x, y: sp.y });
   }
 };

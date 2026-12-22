@@ -4,6 +4,8 @@
 
 import { BALL_R } from './engine.js';
 import { noteName, SWATCHES, PITCHED, VOICES } from './scene.js';
+import { harpNote } from './audio.js';
+import { tickName } from './ghost.js';
 
 const TAU = Math.PI * 2;
 const INK = '#1c1c1e';
@@ -11,8 +13,7 @@ const PAPER = '#f4f3ef';
 const ACCENT = '#ff5722';
 // colours a placed ball can be given
 export const TINTS = { red: '#ef4444', gold: '#f59e0b', blue: '#0ea5e9', green: '#10b981', steel: '#94a3b8' };
-const PENTA = [0, 2, 4, 7, 9];
-export const harpNote = i => 72 + 12 * Math.floor(i / 5) + PENTA[i % 5];
+export { harpNote };
 
 export const STUDIO_PALETTES = {
   summer: {
@@ -56,7 +57,7 @@ function label(ctx, text, x, y, size, color = INK) {
 const STRING_COL = { steel: '#9aa3ad', brass: '#c99a3b', nylon: '#e9dfc4' };
 const PORTAL_COLS = ['#0e8a9c', '#ff6a1a', '#8b5cf6', '#10b981', '#ec4899', '#f59e0b'];
 // the glow a struck part gives off when it has no colour of its own
-const GLOW_COL = { bell: '#ffc83d', chime: '#f5b400', drum: '#ff7a2f', cymbal: '#f0b429', string: '#38bdf8', pad: '#ff8a3d', wood: '#d9822b', bumper: '#22d3ee', band: '#ff5a36', wire: '#ffd166' };
+const GLOW_COL = { bell: '#ffc83d', chime: '#f5b400', drum: '#ff7a2f', cymbal: '#f0b429', string: '#38bdf8', pad: '#ff8a3d', wood: '#d9822b', bumper: '#22d3ee', band: '#ff5a36', key: '#fde68a', horn: '#ffb020', gong: '#e0a33a', harp: '#2dd4bf', wire: '#ffd166' };
 const VOICE_NAME = Object.fromEntries(VOICES);
 const MAX_SPARKS = 500;
 const nn = n => (n == null ? null : noteName(n));
@@ -177,7 +178,7 @@ export class StudioRenderer {
   // the note written on an instrument: the one it plays, if it was given another voice
   noteOn(id, note) {
     const V = this.voices[this.own(id)];
-    if (V && V.name && V.name !== 'natural') return PITCHED.has(V.name) ? noteName(V.note ?? 72) : null;
+    if (V && V.name && V.name !== 'natural') return PITCHED.has(V.name) ? noteName(V.multi ? note : V.note ?? 72) : null;
     return note == null ? null : noteName(note);
   }
 
@@ -187,6 +188,8 @@ export class StudioRenderer {
     for (const g of D.bells) if (g.id === pid) return [g.c[0], g.c[1], g.r + 22];
     for (const g of D.bumpers || []) if (g.id === pid) return [g.c[0], g.c[1], g.r + 22];
     for (const g of D.chimes) if (g.id === pid) return [(g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2, (g.y1 - g.y0) / 2 + 14];
+    for (const g of D.gongs || []) if (g.id === pid) return [g.c[0], g.c[1], g.r + 22];
+    for (const g of D.horns || []) if (g.id === pid) return [(g.bulb[0] + g.mouth[0]) / 2, (g.bulb[1] + g.mouth[1]) / 2, 46 * g.size];
     for (const g of D.pads) if (g.id === pid) return [g.cx, g.top + (g.h || 20) / 2, g.w / 2 + 14];
     return null;
   }
@@ -197,7 +200,7 @@ export class StudioRenderer {
   juice(e, pid) {
     const f = pid && this.fxs[pid];
     if (!f || (!f.glow && (!f.burst || f.burst === 'none'))) return;
-    if (!['hit', 'land', 'catch', 'portal', 'limit', 'tap', 'kick', 'spawn'].includes(e.type)) return;
+    if (!['hit', 'land', 'catch', 'portal', 'limit', 'tap', 'kick', 'spawn', 'harp'].includes(e.type)) return;
     if (e.type === 'limit' && e.struck) return;
     let x = e.x ?? e.x2, y = e.y ?? e.y2;
     if (x == null && e.rotor) { x = e.rotor.px; y = e.rotor.py; }
@@ -354,6 +357,9 @@ export class StudioRenderer {
         this.ripple(e.x, e.y, 30, P.orange, 0.55);
         if (e.snd && e.snd.hz && !e.voiced) this.floater(e.x, e.y - 30, hzName(e.snd.hz), P.orange);
       }
+      if (e.mat === 'key') { const key = 'key:' + e.id + ':' + (e.snd ? e.snd.i : 0); this.shake[key] = Math.max(this.shake[key] || 0, Math.min(1, s * 1.4)); this.ripple(e.x, e.y, 20, P.brass, 0.5); this.floater(e.x, e.y - 26, nn(e.note), '#4b5563'); }
+      if (e.mat === 'horn') { this.shake['horn:' + e.id] = Math.max(this.shake['horn:' + e.id] || 0, Math.min(1, s * 1.6)); if (e.note != null) this.floater(e.x, e.y - 30, nn(e.note), '#8a6d12'); }
+      if (e.mat === 'gong') { this.shake[e.id] = Math.max(this.shake[e.id] || 0, Math.min(1, s * 1.5)); this.ripple(e.x, e.y, 46, P.brass, 1.1); }
       if (e.mat === 'rim') this.ripple(e.x, e.y, 14, INK, 0.35);
       if (e.mat === 'bumper') { this.shake['kick:' + e.id] = Math.max(this.shake['kick:' + e.id] || 0, s); this.ripple(e.x, e.y, 22, P.teal, 0.5); if (e.note != null) this.floater(e.x, e.y - 30, nn(e.note), P.teal); }
       if (e.mat === 'band') { this.shake['kick:' + e.id] = Math.max(this.shake['kick:' + e.id] || 0, s * 0.6); this.ripple(e.x, e.y, 20, '#c2410c', 0.45); }
@@ -377,7 +383,7 @@ export class StudioRenderer {
         this.floater(e.x, e.y - 20, noteName(harpNote(e.i)), P.teal);
       } else if (e.what === 'wood') { this.shake['wood:' + e.id] = 1; this.ripple(e.x, e.y, 26, P.wood); }
       else if (e.what === 'bumper' || e.what === 'band') this.event({ type: 'hit', mat: e.what, id: e.id, x: e.x, y: e.y, speed: 900, note: e.note });
-      else if (e.what === 'drum' || e.what === 'cymbal' || e.what === 'string') this.event({ type: 'hit', mat: e.what, id: e.id, x: e.x, y: e.y, speed: 900, note: e.note, snd: e.snd });
+      else if (e.what === 'drum' || e.what === 'cymbal' || e.what === 'string' || e.what === 'key' || e.what === 'horn' || e.what === 'gong') this.event({ type: 'hit', mat: e.what, id: e.id, x: e.x, y: e.y, speed: 900, note: e.note, snd: e.snd });
       else if (e.what === 'pad') { this.shake['pad:' + e.id] = 1; this.ripple(e.x, e.y, 26, P.pad); }
     }
   }
@@ -403,6 +409,9 @@ export class StudioRenderer {
     for (const g of D.bands || []) if (segNear(x, y, g.a, g.b) < 12) return { what: 'band', id: g.id, x, y };
     for (const g of D.strings || []) if (segNear(x, y, g.a, g.b) < 12) return { what: 'string', id: g.id, note: g.note, x, y, snd: { color: g.color } };
     for (const r of this.world.rotors) if (r.def.kind === 'cymbal' && Math.hypot(x - r.px, y - r.py) < r.def.vis.cymbal.w / 2) return { what: 'cymbal', id: r.id, x, y, snd: { kind: r.def.vis.cymbal.kind, size: r.def.vis.cymbal.w } };
+    for (const g of D.keys || []) for (const k of g.keys) if (segNear(x, y, k.a, k.b) < 14) return { what: 'key', id: g.id, note: k.note, i: k.i, x, y, snd: { i: k.i } };
+    for (const g of D.horns || []) if (segNear(x, y, g.bulb, g.mouth) < g.r + 4) return { what: 'horn', id: g.id, note: g.note, x: g.bulb[0], y: g.bulb[1] };
+    for (const g of D.gongs || []) if (Math.hypot(x - g.c[0], y - g.c[1]) < g.r + 6) return { what: 'gong', id: g.id, x: g.c[0], y: g.c[1], snd: { size: g.r * 2 } };
     for (const w of D.woods) if (pointInPoly(x, y, w.pts)) return { what: 'wood', id: w.id, x, y };
     for (const h of this.harps) for (let k = 0; k < h.rods.length; k++) {
       if (Math.abs(x - h.rods[k]) < 9 && y > h.tops[k] && y < h.bottom) return { what: 'harp', i: k, id: h.r.id, x: h.rods[k], y };
@@ -425,6 +434,7 @@ export class StudioRenderer {
     this.drawGrid(ctx, view, opts.build, opts.grid);
     ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (W / 2 - cx * s), dpr * (H / 2 - cy * s));
     if (opts.beat) this.drawBeat(ctx, view, opts.beat);
+    if (opts.ghost && opts.beat) this.drawGhost(ctx, view, opts.ghost);
 
     this.decay(dt);
     this.drawFrame(ctx);
@@ -454,6 +464,7 @@ export class StudioRenderer {
     if (this.showBounds) this.drawBounds(ctx, 1 / s);
     this.drawSparks(ctx, dt);
     this.drawEffects(ctx, dt);
+    if (opts.ghost && opts.beat) this.drawGhostHits(ctx, view, opts.ghost);
     if (opts.build) this.drawEditor(ctx, view, opts);
     if (opts.overlay) opts.overlay(ctx);
   }
@@ -522,6 +533,46 @@ export class StudioRenderer {
         ctx.font = `600 ${10 * px}px ui-monospace, monospace`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
         ctx.fillStyle = C; ctx.fillText(names[l.sub] || '+', B.x + 8 * px, l.y);
       }
+    }
+    ctx.restore();
+  }
+
+  // the ghost ball: the way one ball goes, and where it is on every beat
+  drawGhost(ctx, view, G) {
+    const px = 1 / view.s;
+    ctx.save();
+    ctx.beginPath();
+    let up = true;
+    for (const q of G.path) { if (!q) { up = true; continue; } if (up) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]); up = false; }
+    ctx.setLineDash([1.5 * px, 6 * px]); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(124,58,237,0.75)'; ctx.lineWidth = 2.6 * px; ctx.stroke(); ctx.setLineDash([]);
+    for (const q of G.beats) {
+      if (q.sub) { dot(ctx, q.x, q.y, 2.4 * px, 'rgba(124,58,237,0.55)', null); continue; }
+      dot(ctx, q.x, q.y, BALL_R, 'rgba(124,58,237,0.07)', 'rgba(124,58,237,0.55)', (q.beat === 1 ? 2 : 1.2) * px);
+    }
+    const s = G.src;
+    if (s) {
+      ctx.font = `600 ${10.5 * px}px system-ui, sans-serif`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(109,40,217,0.9)'; ctx.fillText('timing for a single ball', s.x - 34, s.y - 20);
+    }
+    ctx.restore();
+  }
+  // each thing it strikes: green on the beat, amber with how far off it is
+  drawGhostHits(ctx, view, G) {
+    const px = 1 / view.s, taken = [];
+    ctx.save();
+    for (const h of G.hits) {
+      const col = h.on ? '#16a34a' : '#d97706';
+      ctx.beginPath(); ctx.arc(h.x, h.y, 5.5 * px, 0, TAU); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 2.6 * px; ctx.stroke();
+      // a label only where there is room for it
+      const x = h.x - 11 * px, y = h.y - 12 * px;
+      if (taken.some(q => Math.abs(q[0] - x) < 62 * px && Math.abs(q[1] - y) < 15 * px)) continue;
+      taken.push([x, y]);
+      const txt = tickName(h, G.beat.sub) + (h.on ? '' : ` ${h.off > 0 ? '+' : '\u2212'}${Math.round(Math.abs(h.off) * 1000)} ms`);
+      ctx.font = `700 ${10 * px}px ui-monospace, monospace`; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      const w = ctx.measureText(txt).width + 8 * px;
+      roundRect(ctx, x - w, y - 8 * px, w, 16 * px, 4 * px); ctx.fillStyle = col; ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.fillText(txt, x - 4 * px, y + 0.5 * px);
     }
     ctx.restore();
   }
@@ -781,7 +832,7 @@ export class StudioRenderer {
 
   drawInstruments(ctx, t) {
     const d = this.layout.deco;
-    for (const list of [d.chimes, d.bells, d.drums || [], d.strings || [], d.bands || [], d.bumpers || []]) for (const g of list) this.drawInstrument(ctx, g, t);
+    for (const list of [d.chimes, d.bells, d.drums || [], d.strings || [], d.bands || [], d.bumpers || [], d.gongs || [], d.horns || [], d.keys || []]) for (const g of list) this.drawInstrument(ctx, g, t);
   }
 
   drawInstrument(ctx, g, t) {
@@ -796,6 +847,20 @@ export class StudioRenderer {
       ctx.fillStyle = this.tint(g.id, P.pad); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
       ctx.beginPath(); ctx.moveTo(-g.w / 2 + 8, 6); ctx.lineTo(g.w / 2 - 8, 6); ctx.strokeStyle = 'rgba(28,28,30,0.35)'; ctx.lineWidth = 1.6; ctx.stroke();
       ctx.restore();
+      return;
+    }
+    if (kind === 'keys') { this.drawKeys(ctx, g, t); return; }
+    if (kind === 'horn') { this.drawHorn(ctx, g, t); return; }
+    if (kind === 'gong') {
+      // a bronze plate on two cords, shimmering while it rings
+      const k = this.shake[g.id] || 0, [x, y] = g.c, r = g.r, wob = k * 2.4 * Math.sin(t * 70), col = this.tint(g.id, '#c98f2b');
+      ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+      for (const q of [-1, 1]) { ctx.beginPath(); ctx.moveTo(x + q * r * 0.5, y - r - 26); ctx.lineTo(x + q * r * 0.5 + wob * 0.5, y - r * 0.82); ctx.stroke(); }
+      ctx.beginPath(); ctx.moveTo(x - r * 0.5 - 8, y - r - 26); ctx.lineTo(x + r * 0.5 + 8, y - r - 26); bar(ctx, 4, '#d8dce2', 1.4);
+      dot(ctx, x + wob, y, r, col, INK, 2.4);
+      dot(ctx, x + wob, y, r * 0.8, 'rgba(255,255,255,0.14)', 'rgba(28,28,30,0.4)', 1.4);
+      dot(ctx, x + wob, y, r * 0.34, 'rgba(255,255,255,0.22)', 'rgba(28,28,30,0.55)', 1.4);
+      ctx.beginPath(); ctx.arc(x + wob, y, r * 0.9, Math.PI * 1.1, Math.PI * 1.45); ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 2.6; ctx.stroke();
       return;
     }
     if (kind === 'cymbal') {
@@ -892,6 +957,42 @@ export class StudioRenderer {
       ctx.fillStyle = this.tint(g.id, P.wood); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
       ctx.restore();
     }
+  }
+
+  // a row of piano keys: each bar rides on its own spring, over one rail
+  drawKeys(ctx, g, t) {
+    const col = this.tint(g.id, '#fbfaf6'), ks = g.keys, a0 = ks[0].a, b1 = ks[ks.length - 1].b;
+    const L = Math.hypot(b1[0] - a0[0], b1[1] - a0[1]) || 1, ux = (b1[0] - a0[0]) / L, uy = (b1[1] - a0[1]) / L, nx = -uy, ny = ux, RAIL = 34;
+    ctx.beginPath(); ctx.moveTo(a0[0] + nx * RAIL + ux * 4, a0[1] + ny * RAIL + uy * 4); ctx.lineTo(b1[0] + nx * RAIL - ux * 4, b1[1] + ny * RAIL - uy * 4); bar(ctx, 5, '#d8dce2', 1.4);
+    for (const k of ks) {
+      const q = this.pressOn(g.id + ':' + k.i, k.a, k.b), w = this.shake['key:' + g.id + ':' + k.i] || 0;
+      const dip = q ? Math.max(0, Math.min(16, (q[0] - k.a[0]) * nx + (q[1] - k.a[1]) * ny)) : w * 3 * Math.sin(t * 60);
+      const at = (u, v) => [k.a[0] + ux * u + nx * v, k.a[1] + uy * u + ny * v];
+      // the spring, squeezed as the key goes down
+      ctx.beginPath();
+      for (let i = 0; i <= 6; i++) { const p = at(g.w / 2 + (i === 0 || i === 6 ? 0 : i % 2 ? 6 : -6), 10 + dip + (RAIL - 12 - dip) * (i / 6)); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
+      ctx.strokeStyle = INK; ctx.lineWidth = 1.7; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
+      poly(ctx, [at(0, dip), at(g.w, dip), at(g.w, 11 + dip), at(0, 11 + dip)]); ctx.closePath();
+      ctx.fillStyle = w > 0.25 ? '#ffe08a' : col; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
+      const txt = this.noteOn(g.id, k.note);
+      if (txt && g.w >= 34) { const m = at(g.w / 2 + 13, 21 + dip * 0.5); label(ctx, txt, m[0], m[1], 9, '#6b7280'); }
+    }
+  }
+
+  // a squeeze-bulb horn: the bulb flattens and the brass jumps as it honks
+  drawHorn(ctx, g, t) {
+    const k = this.shake['horn:' + g.id] || 0, col = this.tint(g.id, this.P.brass);
+    ctx.save(); ctx.translate(g.bulb[0], g.bulb[1]); ctx.rotate(g.tilt * Math.PI / 180); ctx.scale(g.size, g.size);
+    const m = 78 + k * 2 * Math.sin(t * 90), R = 27 + 2 * k;
+    ctx.beginPath(); ctx.moveTo(10, -10); ctx.quadraticCurveTo(52, -13, m, -R); ctx.lineTo(m, R); ctx.quadraticCurveTo(52, 13, 10, 10); ctx.closePath();
+    ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(20, -6); ctx.quadraticCurveTo(52, -8, 70, -17); ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(m, 0, 6, R, 0, 0, TAU); ctx.fillStyle = '#5a4310'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
+    ctx.save(); ctx.scale(1 - 0.24 * k, 1 + 0.12 * k); dot(ctx, 0, 0, 17, '#33353a', INK, 2); dot(ctx, -5, -6, 3.6, 'rgba(255,255,255,0.4)', null); ctx.restore();
+    if (k > 0.06) for (let i = 1; i <= 3; i++) { ctx.beginPath(); ctx.arc(m - 8, 0, 24 + i * 10, -0.55, 0.55); ctx.strokeStyle = `rgba(28,28,30,${0.5 * k / i})`; ctx.lineWidth = 2.2; ctx.stroke(); }
+    ctx.restore();
+    const txt = this.noteOn(g.id, g.note);
+    if (txt) label(ctx, txt, g.bulb[0] + (g.mouth[0] - g.bulb[0]) * 0.55, g.bulb[1] + (g.mouth[1] - g.bulb[1]) * 0.55 + 1, Math.max(9, 11 * g.size), '#3b2f0b');
   }
 
   // where a ball is sitting in a string or drum skin right now, if one is

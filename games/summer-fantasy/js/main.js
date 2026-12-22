@@ -1,11 +1,15 @@
-// Summer Fantasy: boot straight into the running sculpture, and let anyone
-// pull it apart and build their own in Build mode.
+// Ballz: opens on a drop and a track in Build mode, ready to add to. The
+// George Rhoads Sculpture and the examples are in the menu, to play or pull
+// apart.
 
 import { World, BALL_R, DT } from './engine.js';
 import { StudioRenderer } from './studio.js';
-import { Sound } from './audio.js';
-import { compile, PRESETS, deserialize, serialize, rotorAt, isReal, eventPart } from './scene.js';
+import { Sound, harpNote } from './audio.js';
+import { compile, PRESETS, deserialize, serialize, rotorAt, isReal, eventPart, voiceNote, multiNote, keyRow, fitNotes, SCULPTURE } from './scene.js';
 import { beatOf, beatLines, beatSource } from './beat.js';
+import { KEYS, SCALES, MIX, musicOf, mixOf, tidyMix, scaled } from './music.js';
+import { Ghost } from './ghost.js';
+import { Tune } from './tune.js';
 import { Editor } from './editor.js';
 import {
   createStore, memoryStorage, makeId, migrateLegacy, recoverIndex, listMachines, loadMachine, saveMachine,
@@ -54,11 +58,13 @@ function load(scene, { balls, warm } = {}) {
   const secs = warm ?? (scene.origin === 'summer' ? 22 : scene.parts.length ? 3 : 0);
   for (let k = 0; k < secs / DT; k++) { w.step(DT); w.events.length = 0; }
   app.world = w; app.follow = null; app.held = null;
+  sound.setMix(mixOf(scene));
   app.renderer = null; makeRenderer();   // the last machine's glows and notes stay with it
   editor.resetHistory();
   $('name').textContent = scene.name || 'My machine';
-  $('sub').textContent = scene.origin === 'summer' ? 'After George Rhoads' : 'Studio builder';
-  document.title = `${scene.name || 'My machine'} — Daddy Waggles`;
+  $('credit').hidden = scene.origin !== 'summer';
+  $('sub').textContent = scene.origin === 'summer' ? 'Ballz \u00b7 after George Rhoads' : 'Ballz';
+  document.title = `${scene.name || 'My machine'} — Ballz`;
   syncCount(); syncWarn(); syncMenu();
   target = fitView();
   if (w.flippers.some(r => r.def.flip.mode === 'keys')) toast('Z and / work the flippers, or tap them');
@@ -77,6 +83,7 @@ function rebuild() {
   const old = app.world, w = new World(layout, { seed: (Math.random() * 1e9) | 0 });
   transfer(old, w);
   app.layout = layout; app.world = w;
+  sound.setMix(mixOf(app.scene));
   makeRenderer();
   syncWarn(); syncCount();
 }
@@ -228,11 +235,11 @@ app.claim = () => {
     app.scene.id = makeId();
     clearShareBar();
   }
-  // editing untouched Summer Fantasy forks a new copy so the preset is never overwritten
+  // editing the untouched sculpture forks a new copy so the preset is never overwritten
   if (app.scene.origin === 'summer' && !app.scene.id) {
     app.scene.id = makeId();
-    if (!app.scene.name || app.scene.name === 'Summer Fantasy') {
-      app.scene.name = 'Summer Fantasy copy';
+    if (!app.scene.name || app.scene.name === SCULPTURE) {
+      app.scene.name = SCULPTURE + ' copy';
     }
     toast(`Saved as "${app.scene.name}"`);
   }
@@ -327,13 +334,15 @@ app.openSheet = id => {
   for (const s of document.querySelectorAll('.sheet')) if (s.id !== id) s.hidden = true;
   $(id).hidden = false;
   // the inspector sits beside the machine so you can watch what you change
-  $('scrim').hidden = id === 'sheet-inspect';
+  $('scrim').hidden = id === 'sheet-inspect' || id === 'sheet-tune';   // these two leave the machine in reach
+  $('tune').setAttribute('aria-pressed', String(id === 'sheet-tune'));
   $('selbar').hidden = true;
   if (id === 'sheet-menu') syncMenu();
 };
 app.closeSheets = () => {
   for (const s of document.querySelectorAll('.sheet')) s.hidden = true;
   $('scrim').hidden = true;
+  $('tune').setAttribute('aria-pressed', 'false');
   if (editor.sel && app.mode === 'build') $('selbar').hidden = false;
 };
 // tapping an instrument while it runs plays it, in whatever voice it was given
@@ -342,9 +351,21 @@ function tapPart(inst) {
   app.renderer.event({ type: 'tap', ...inst }, pid);
   sound.scale = (V && V.vol) ?? 1;
   try {
-    if (V && V.name && V.name !== 'natural') { sound.unlock(); if (V.name !== 'silent') sound.voice(V.name, V.note ?? 72, inst.x, inst.y, 0.8, 'tap:' + pid); }
+    if (V && V.name && V.name !== 'natural') { sound.unlock(); if (V.name !== 'silent') sound.voice(V.name, V.multi ? (inst.what === 'harp' ? harpNote(inst.i) : inst.note) : V.note, inst.x, inst.y, 0.8, 'tap:' + pid + (V.multi ? inst.i : '')); }
     else sound.tap(inst);
   } finally { sound.scale = 1; }
+}
+
+// a row of keys or rods, tried from the inspector: run up all of them
+let runTimer = 0;
+function previewRow(p) {
+  clearTimeout(runTimer);
+  sound.unlock();
+  const harp = p.type !== 'keys' && app.renderer.harps.find(h => h.r.id === p.id);
+  const list = harp ? harp.rods.map((x, i) => ({ what: 'harp', id: p.id, i, x, y: harp.tops[i] }))
+    : p.type === 'keys' ? keyRow(p, musicOf(app.scene)).map(k => ({ what: 'key', id: p.id, i: k.i, note: k.note, snd: { i: k.i }, x: (k.a[0] + k.b[0]) / 2, y: (k.a[1] + k.b[1]) / 2 })) : [];
+  const next = i => { if (i >= list.length) return; tapPart(list[i]); runTimer = setTimeout(next, 95, i + 1); };
+  next(0);
 }
 
 // where to play a part's sound when it is tried from the inspector
@@ -358,17 +379,18 @@ function partAt(p) {
 
 app.preview = p => {
   if (!p) return;
+  if (multiNote(p)) { previewRow(p); return; }
   // a part given another voice plays that
   if (p.voice && p.voice.name && p.voice.name !== 'natural') {
     sound.unlock();
     const [x, y] = partAt(p);
-    if (p.voice.name !== 'silent') { sound.scale = p.voice.vol ?? 1; sound.voice(p.voice.name, p.voice.note ?? p.note ?? 72, x, y, 0.8, 'try:' + p.id); sound.scale = 1; }
+    if (p.voice.name !== 'silent') { sound.scale = p.voice.vol ?? 1; sound.voice(p.voice.name, voiceNote(p), x, y, 0.8, 'try:' + p.id); sound.scale = 1; }
     app.renderer.event && app.renderer.event({ type: 'tap', what: 'voice', id: p.id, x, y }, p.id);
     return;
   }
   const tap = p.type === 'bell' ? (p.style === 'bumper' ? 'bumper' : 'bell')
     : p.type === 'pad' ? (p.style || 'pad')
-    : (p.type === 'chime' || p.type === 'string' || p.type === 'band') ? p.type : null;
+    : (p.type === 'chime' || p.type === 'string' || p.type === 'band' || p.type === 'horn') ? p.type : null;
   if (tap) {
     const D = app.layout.deco, find = (list, key = 'id') => (list || []).find(g => g[key] === p.id);
     let at = null;
@@ -379,6 +401,7 @@ app.preview = p => {
     else if (tap === 'string') { const g = find(D.strings); at = g ? { x: (g.a[0] + g.b[0]) / 2, y: (g.a[1] + g.b[1]) / 2, note: g.note, snd: { color: g.color } } : null; }
     else if (tap === 'wood') { const g = find(D.woods); at = g ? { x: g.pts[0][0], y: g.pts[0][1], snd: { tone: p.tone } } : { x: p.x || 0, y: p.y || 0, snd: { tone: p.tone } }; }
     else if (tap === 'cymbal') { at = { x: p.x || 0, y: p.y || 0, snd: { kind: p.kind || 'crash', size: p.w || 80 } }; }
+    else if (tap === 'gong') { at = { x: p.x || 0, y: p.y || 0, snd: { size: p.w } }; }
     if (!at) at = { x: p.x ?? p.cx ?? 0, y: p.y ?? p.top ?? 0, note: p.note };
     sound.unlock();
     const inst = { what: tap, id: p.id, note: p.note, ...at };
@@ -393,8 +416,21 @@ app.preview = p => {
   if (d.sound.kind === 'chime' && d.chime) { const c = d.chime; sound.tap({ what: 'chime', note: n, id: p.id + ':try', x: (c.x0 + c.x1) / 2, y: c.y0 }); }
 };
 
+// the machine was edited, undone or opened: whatever is worked out from it is stale
+app.ghost = null;
+let ghostDue = 0;
+app.edited = () => { ghostDue = performance.now() + 220; if (app.tune) app.tune.changed(); };
+// bring a point of the machine into the middle of what is not covered
+app.lookAt = (x, y) => {
+  const { top, bottom } = insets(), sheet = [...document.querySelectorAll('.sheet')].find(s => !s.hidden), r = sheet && sheet.getBoundingClientRect();
+  const side = r && r.top < view.H * 0.4 ? r.width : 0, low = r && !side ? r.height : bottom;
+  app.follow = null;
+  target = { cx: x + side / 2 / view.s, cy: y - (top - low) / 2 / view.s };
+};
+
 const editor = new Editor(app);
 app.editor = editor;
+app.tune = new Tune(app);
 
 // ---------------------------------------------------------------- input
 
@@ -584,8 +620,14 @@ $('speed').onclick = () => {
   app.speed = SPEEDS[(SPEEDS.indexOf(app.speed) + 1) % SPEEDS.length];
   $('speed').textContent = (app.speed === 0.5 ? '½' : app.speed) + '×';
 };
-function syncCount() { $('count').textContent = app.world.balls.length; }
-$('less').onclick = () => {
+function syncCount() { $('count').textContent = $('count-b').textContent = app.world.balls.length; }
+// how many balls it runs is kept with the machine. It is not a step of undo
+function keepCount() {
+  syncCount();
+  app.scene.balls = app.world.balls.filter(b => !b.part).length;
+  if (app.scene.id && !app.shared) app.saved();
+}
+$('less').onclick = $('less-b').onclick = () => {
   const w = app.world;
   if (w.balls.length <= minBalls()) return;
   // a waiting ball first, then the back of the lift queue, then any
@@ -595,15 +637,15 @@ $('less').onclick = () => {
   if (!pick) pick = w.balls.find(b => b !== app.follow && b !== app.held) || w.balls[w.balls.length - 1];
   w.balls.splice(w.balls.indexOf(pick), 1);
   if (app.follow === pick) app.follow = null;
-  syncCount();
+  keepCount();
 };
-$('more').onclick = () => {
+$('more').onclick = $('more-b').onclick = () => {
   const w = app.world;
   if (w.balls.length >= MAX_BALLS) return;
   const b = w.addBall(0, 0);
   b.id = Math.max(0, ...w.balls.map(o => o.id)) + 1;
   w.respawn(b);
-  syncCount();
+  keepCount();
 };
 $('sound').onclick = () => { sound.unlock(); sound.setEnabled(!sound.enabled); syncSound(); };
 function syncSound() {
@@ -645,6 +687,8 @@ addEventListener('blur', () => {
 addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('input,textarea,select')) return;
   if (e.ctrlKey || e.metaKey) return;
+  // a button reached with the keyboard is pressed with the space bar
+  if (e.key === ' ' && e.target.matches && e.target.matches('button:focus-visible')) return;
   if (e.key === ' ') {
     e.preventDefault();
     if (!e.repeat) {
@@ -658,6 +702,7 @@ addEventListener('keydown', e => {
   else if (e.key === 'b' || e.key === 'B') setMode(app.mode === 'play' ? 'build' : 'play');
   else if ((e.key === 'p' || e.key === 'P') && app.mode === 'build' && !$('phys').hidden) $('phys').click();
   else if (e.key === 'o' || e.key === 'O') $('bounds').click();
+  else if ((e.key === 'u' || e.key === 'U') && app.mode === 'build') app.tune.toggle();
   else if (e.key === '+' || e.key === '=') zoomAt(view.W / 2, view.H / 2, 1.25);
   else if (e.key === '-') zoomAt(view.W / 2, view.H / 2, 0.8);
   else if (e.key === 'Escape' && app.mode === 'play') app.closeSheets();
@@ -676,8 +721,8 @@ $('i-del').onclick = () => editor.remove();
 const EXAMPLES = [
   {
     id: 'summer',
-    name: 'Summer Fantasy',
-    blurb: 'George Rhoads tribute with chain lift, spirals, harp, levers, bells and chime.',
+    name: SCULPTURE,
+    blurb: 'A tribute to his ball machines: chain lift, spirals, harp, levers, bells and chime.',
     tag: 'Showcase',
     preset: true,
   },
@@ -687,6 +732,13 @@ const EXAMPLES = [
     name: 'Striker Tune',
     blurb: 'Balanced striker levers ringing four tuned bells in an original looping figure.',
     tag: 'Levers',
+  },
+  {
+    id: 'ode-to-joy',
+    file: 'machines/ode-to-joy.rhoadswork.json',
+    name: 'Ode to Joy',
+    blurb: 'One ball bounces down a staircase of marimba blocks and plays Beethoven, dead on the beat.',
+    tag: 'Tune',
   },
   {
     id: 'flipper-pinball',
@@ -900,7 +952,7 @@ function renderExamples() {
     btn.append(txt, tag);
     btn.onclick = async () => {
       if (ex.preset) {
-        startFrom(PRESETS.summer(), 'Summer Fantasy, as built');
+        startFrom(PRESETS.summer(), SCULPTURE + ', as built');
         setMode('play');
         return;
       }
@@ -927,13 +979,13 @@ function syncMenu() {
   const hasFrame = app.scene.parts.some(p => p.type === 'frame');
   $('m-frame-row').hidden = !hasFrame;
   for (const b of document.querySelectorAll('#m-frame button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'hide') === !!app.scene.hideFrame));
-  syncBeat();
+  syncBeat(); syncMusic(); syncMix();
   const real = isReal(app.scene);
   for (const b of document.querySelectorAll('#m-phys button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'real') === real));
   $('m-phys-note').textContent = real
     ? 'Everything is simulated: tracks bounce, a fast ball leaves a crest, sharp joins throw it, baskets have sides, a stopped ball stays stopped.'
-    : 'Tracks catch hard and guide every ball, the whisks pull to the middle, a stuck ball gets a nudge. How Summer Fantasy runs, so it never jams.';
-  // Tuned is how Summer Fantasy runs. A new machine is always Real, so the
+    : 'Tracks catch hard and guide every ball, the whisks pull to the middle, a stuck ball gets a nudge. How the George Rhoads Sculpture runs, so it never jams.';
+  // Tuned is how the sculpture runs. A new machine is always Real, so the
   // choice only shows there, or on an old machine that was saved as Tuned
   const choice = app.scene.origin === 'summer' || app.scene.physics === 'tuned';
   $('phys').hidden = $('m-phys-row').hidden = $('help-phys').hidden = !choice;
@@ -983,7 +1035,7 @@ function syncBeat() {
   const bar = (60 / B.bpm) * B.bar;
   $('m-beat-note').textContent = !src
     ? 'Add a ball drop: the lines start where it lets a ball go.'
-    : `Each line is where a ball from that drop is on the beat. Turn on the grid (G) and a string, bell or pad snaps its top onto the nearest line. One bar is ${bar.toFixed(2)} s; a fall of 1000 px takes about 0.45 s, so fast notes sit close together near the top.`;
+    : `Each line is where a ball from that drop is on the beat. Turn on the grid (G) and a string, bell or pad snaps its top onto the nearest line. The dotted ball runs the machine ahead of time: green rings land on the beat, amber ones show how far off they are. One bar is ${bar.toFixed(2)} s; a fall of 1000 px takes about 0.45 s, so fast notes sit close together near the top.`;
 }
 function setBeat(o) {
   app.scene.beat = { ...beatOf(app.scene), ...o };
@@ -1000,6 +1052,45 @@ $('m-every').onclick = () => {
   p.every = every; app.markDirty(); editor.commit(); syncMenu();
   toast(`The drop lets a ball go every ${every} s: one per bar`);
 };
+// the key and scale, and the mix: both kept with the machine
+$('m-key').innerHTML = KEYS.map((k, i) => `<option value="${i}">${k}</option>`).join('');
+$('m-scale').innerHTML = Object.entries(SCALES).map(([k, [t]]) => `<option value="${k}">${t}</option>`).join('');
+function syncMusic() {
+  const m = musicOf(app.scene);
+  $('m-key').value = m.key; $('m-scale').value = m.scale;
+  $('m-key').disabled = $('m-fit').disabled = !scaled(m);
+  $('m-music-note').textContent = scaled(m)
+    ? `Notes are picked from ${KEYS[m.key]} ${SCALES[m.scale][0].toLowerCase()}, and a new instrument starts on the next note of its chord.`
+    : 'Pick a scale and every note menu keeps to it, so whatever a ball hits sounds right together.';
+}
+function setMusic(o) {
+  const m = { ...musicOf(app.scene), ...o };
+  if (scaled(m)) app.scene.music = m; else delete app.scene.music;
+  app.markDirty(); editor.commit(); syncMenu();
+}
+$('m-key').onchange = () => setMusic({ key: +$('m-key').value });
+$('m-scale').onchange = () => setMusic({ scale: $('m-scale').value });
+$('m-fit').onclick = () => {
+  const n = fitNotes(app.scene), m = musicOf(app.scene), name = `${KEYS[m.key]} ${SCALES[m.scale][0].toLowerCase()}`;
+  if (n) { app.markDirty(); editor.commit(); }
+  toast(n ? `${n} ${n === 1 ? 'note' : 'notes'} moved into ${name}` : `Every note is already in ${name}`);
+};
+$('m-mix').innerHTML = MIX.map(([k, t]) => `<label class="mixrow"><span>${t}</span><input type="range" min="0" max="1.5" step="0.05" data-mix="${k}"><output></output></label>`).join('');
+const mixIn = [...document.querySelectorAll('#m-mix input')], showMix = el => { el.nextElementSibling.textContent = Math.round(el.value * 100) + '%'; };
+function syncMix() {
+  const mix = mixOf(app.scene);
+  for (const el of mixIn) { el.value = mix[el.dataset.mix]; showMix(el); }
+  $('m-mix-reset').disabled = !app.scene.mix;
+}
+const mixNow = () => Object.fromEntries(mixIn.map(el => [el.dataset.mix, +el.value]));
+function setMix(mix) {
+  const m = tidyMix(mix);
+  if (m) app.scene.mix = m; else delete app.scene.mix;
+  app.markDirty(); editor.commit(); syncMix();
+}
+for (const el of mixIn) { el.oninput = () => { showMix(el); sound.setMix(mixNow()); }; el.onchange = () => setMix(mixNow()); }
+$('m-mix-reset').onclick = () => setMix({ ...mixOf({}) });
+
 $('phys').onclick = () => setPhysics(isReal(app.scene) ? 'tuned' : 'real');
 // every part's physical shape, drawn in red
 function setBounds(on) {
@@ -1018,7 +1109,7 @@ $('m-name').onchange = e => {
 function startFrom(scene, msg, { shared = false } = {}) {
   flushSave({ forceThumb: true });
   if (!shared) clearShareBar();
-  load(scene, { balls: scene.origin === 'summer' ? 24 : scene.balls });
+  load(scene, { balls: scene.balls });
   app.shared = shared;
   if (shared) {
     $('share-name').textContent = scene.name || 'Shared machine';
@@ -1029,10 +1120,10 @@ function startFrom(scene, msg, { shared = false } = {}) {
 }
 $('m-lib').onclick = () => { flushSave({ forceThumb: true }); renderLibrary(); app.openSheet('sheet-library'); };
 $('m-examples').onclick = () => { renderExamples(); app.openSheet('sheet-examples'); };
-$('m-summer').onclick = () => { tour.hide(); startFrom(PRESETS.summer(), 'Summer Fantasy, as built'); setMode('play'); };
-$('m-blank').onclick = () => { startFrom(PRESETS.blank(), 'Blank canvas. Open + Parts to start building.'); setMode('build'); };
+$('m-summer').onclick = () => { tour.hide(); startFrom(PRESETS.summer(), SCULPTURE + ', as built'); setMode('play'); };
+$('m-blank').onclick = () => { startFrom(PRESETS.starter(), 'A drop and a track to start from. Open + Parts to add to it.'); setMode('build'); };
 $('m-tour').onclick = () => {
-  startFrom(PRESETS.blank());
+  startFrom(PRESETS.starter());
   setMode('build');
   tour.start();
 };
@@ -1126,10 +1217,10 @@ setTimeout(hideHint, 9000);
 
 const tour = {
   active: false,
-  step: 0,
+  step: '',
   start() {
     if (app.scene && app.scene.origin === 'summer') return;
-    this.active = true; this.step = 0;
+    this.active = true; this.step = '';
     hideHint();
     this.sync();
   },
@@ -1140,10 +1231,10 @@ const tour = {
   done(skipped = false) {
     this.hide();
     store.set('sf.tour', 'done');
-    if (!skipped) toast('Nice! Your bell rang — keep building or open Menu for Summer Fantasy.');
+    if (!skipped) toast('Nice! Your bell rang — keep building or open the menu for more machines.');
   },
   onEvent(e) {
-    if (!this.active || this.step !== 4 || app.mode !== 'play') return;
+    if (!this.active || this.step !== 'play' || app.mode !== 'play') return;
     if (e.type === 'hit' && (e.mat === 'bell' || e.mat === 'bumper')) this.done(false);
   },
   sync() {
@@ -1153,25 +1244,26 @@ const tour = {
     const hasDrop = ps.some(p => p.type === 'drop');
     const hasTrack = ps.some(p => p.type === 'track');
     const hasBell = ps.some(p => p.type === 'bell');
+    // the page opens with a drop and a track; the first two only show if they were taken out
     let step, text, targetEl, dir;
     if (!hasDrop) {
-      step = 1; text = 'Open + Parts and add a Ball drop';
+      step = 'drop'; text = 'Open + Parts and add a Ball drop';
       targetEl = $('add'); dir = 'down';
     } else if (!hasTrack) {
-      step = 2; text = 'Put a Track under the drop';
+      step = 'track'; text = 'Put a Track under the drop';
       targetEl = $('add'); dir = 'down';
     } else if (!hasBell) {
-      step = 3; text = 'Put a Bell where the ball lands';
+      step = 'bell'; text = 'Balls roll off the end of the track. Open + Parts and put a Bell where they land';
       targetEl = $('add'); dir = 'down';
     } else {
-      step = 4;
+      step = 'play';
       text = app.mode === 'play'
         ? 'Listen for your bell to ring — switch to Build if the ball misses'
         : 'Press Play and hear your bell ring';
       targetEl = document.querySelector('#mode button[data-mode="play"]'); dir = 'up';
     }
     this.step = step;
-    $('tour-step').textContent = `Step ${step} of 4`;
+    $('tour-step').textContent = `Step ${step === 'play' ? 2 : 1} of 2`;
     $('tour-text').textContent = text;
     el.hidden = false;
     el.dataset.dir = dir;
@@ -1224,11 +1316,17 @@ function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (app.dirty) { app.dirty = false; rebuild(); }
   const w = app.world;
+  // the ghost ball: worked out again a moment after each change, a slice a frame
+  if (app.mode === 'build' && beatOf(app.scene).on) {
+    if (ghostDue && now >= ghostDue) { ghostDue = 0; try { app.ghost = new Ghost(forCompile(app.scene)); } catch (err) { app.ghost = null; console.error(err); } }
+    if (app.ghost && !app.ghost.done) app.ghost.run(8);
+  } else if (app.ghost) { app.ghost = null; ghostDue = now; }
   if (app.playing) w.advance(dt, app.speed);
   for (const e of w.events) {
     const id = eventPart(e, app.layout.owner), V = id && app.layout.voices[id];
     app.renderer.event(e, id);
     if (V) sound.voiced(e, V, id); else sound.event(e);
+    if (id) app.tune.flash(id);
     tour.onEvent(e);
   }
   w.events.length = 0;
@@ -1264,6 +1362,7 @@ function tick(now) {
     sockets: build ? editor.dragSockets : null,
     grid: build && editor.grid,
     beat: build ? beatLines(app.scene) : null,
+    ghost: build ? app.ghost : null,
     mountedBonds: build ? editor.mountedBonds() : null,
     overlay: refImg && refImg.complete ? c => { c.globalAlpha = refAlpha; c.drawImage(refImg, 0, 0, 1737, 1158); c.globalAlpha = 1; } : null,
   });
@@ -1280,7 +1379,8 @@ if (q.has('summer')) {
   load(PRESETS.summer(), { balls: 24 });
 } else {
   document.body.dataset.mode = 'build';
-  load(PRESETS.blank(), { balls: 0, warm: 0 });
+  const s = PRESETS.starter();
+  load(s, { balls: s.balls, warm: 0 });
   setMode('build');
   const h = $('hint');
   if (h) h.innerHTML = 'Open <b>+ Parts</b> to add parts &middot; Drag empty space to box select &middot; Space or right-drag to pan';

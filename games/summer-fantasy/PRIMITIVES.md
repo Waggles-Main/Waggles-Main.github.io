@@ -1,6 +1,6 @@
 # Primitives, components, and a tighter physics model
 
-What every part in Summer Fantasy Studio is made of, which parts are left over
+What every part in Ballz (once Summer Fantasy Studio) is made of, which parts are left over
 from older designs, and what would make the physics and the building tighter.
 Written 2026-12-19, after Gemini's parts overhaul (e103a28) and the merge on
 top of it. `MECHANISMS.md` has the earlier history of what the engine fakes.

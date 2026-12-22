@@ -1,4 +1,7 @@
-# Summer Fantasy Studio: the road to v1
+# Ballz: the road to v1
+
+Called Summer Fantasy Studio until 2026-12-21. Older notes below use that name
+for the app, and "Summer Fantasy" for what is now the George Rhoads Sculpture.
 
 Written 2026-12-19, after the three-tab release (8e2f439). It checks every
 request made so far, and the original design document, against the code as
@@ -46,7 +49,11 @@ Release checks for v1:
 | B9 | Undoing past a machine's first save lost its slot, so it was saved again as a second machine. | **Fixed** (4181bdc). |
 | B10 | One bad colour in a shared machine stopped the page drawing for good. | **Fixed** (4181bdc). Links and files are checked, and one bad frame can't stop the next. |
 | B11 | The same machine open in two tabs: the last tab to save wins, silently. | Open, S |
-| B12 | Space on a focused button plays or pauses instead of pressing the button. | Open, S |
+| B12 | Space on a focused button plays or pauses instead of pressing the button. | **Fixed (M4).** |
+| B13 | Five sounds in "Sounds like" were silent: Bell, Guitar pluck, Wood block, Tom and Snare. Each was stopped by its own anti-stutter check. | **Fixed (M4).** `test/audio.mjs` listens to every one. |
+| B14 | A harp's Sound settings did nothing, and a part given a new sound played C5, not the note it showed. | **Fixed (M4).** |
+| B15 | For ten minutes after an update, a browser could run new scripts beside old ones. | **Fixed (M4).** Every script carries a version (`test/stamp.mjs`). |
+| B16 | A drop's timing slipped by up to a step per ball, so a tune drifted. | **Fixed (M4).** |
 
 ## 3. Every request so far, and where it stands
 
@@ -78,7 +85,7 @@ Release checks for v1:
 
 | Item | State |
 |---|---|
-| Tune mode: scale lock, harmonic palettes, chord tones assigned automatically | Not started |
+| Tune mode: scale lock, harmonic palettes, chord tones assigned automatically | Done (M4) |
 | Share links in the URL, many saved machines, a gallery drawer | Not started. One autosave slot plus file export and import. |
 | Crossover bridges (balls swap depth so tracks can cross) | Not started. The loop handles its own crossing. |
 | Ball materials: steel, nylon, glass, rubber, billiard | Not started |
@@ -86,7 +93,7 @@ Release checks for v1:
 | Archimedes screw, Ferris-wheel lift, pop launcher, magnetic accelerator | Not started |
 | Ball counter, ratchet gate, dumper that empties after N balls | Partly. The dumper tips by weight. |
 | Galton peg board, wok funnel, tube chute, wavy track | Not started as parts; most can be built by hand |
-| Loop feasibility arc | Partly. A text check exists, but no ghost trajectory. |
+| Loop feasibility arc | Done (M4): a text check, and the ghost ball shows the path. |
 | Canvas shapes: tower, wall, square | Not started. The frame can only be shown or hidden. |
 | Mobile: portrait layout, thumb deck, loupe | Deferred with phone building |
 | Wiggle to unglue | Not started. Unglue works from the inspector. |
@@ -131,7 +138,7 @@ B1 and B3 above, with their tests.
 | Showcase (Done): Summer Fantasy plus four small demos (`machines/`: striker-tune, flipper-pinball, portal-loop, scale-strings) | M |
 | Bad or old save files (Done): plain error messages, schema v2 migration, and v1 retired-forms fixture | S |
 
-### M4. Make music on purpose (P0: it's the point)
+### M4. Make music on purpose (P0: it's the point) — Done
 
 | Item | Size |
 |---|---|

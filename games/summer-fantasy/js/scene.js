@@ -1,7 +1,8 @@
 // Sculptures as lists of parts, and the compiler that turns a list of parts
 // into the layout the engine runs.
 //
-// Summer Fantasy is itself one such list (fromLayout reads it off the traced
+// George Rhoads' Summer Fantasy (in the app, "George Rhoads Sculpture") is
+// itself one such list (fromLayout reads it off the traced
 // layout), so anything you can do to a part you add, you can do to the
 // original, and the parts catalog is the original's own pieces.
 //
@@ -10,6 +11,7 @@
 
 import { arc, BALL_R, railAutoSide, Rotor, DT } from './engine.js';
 import { makeLayout } from './layout.js';
+import { KEYS, musicOf, mixOf, tidyMix, scaled, inScale, scaleStep, fitNote, chordNote } from './music.js';
 
 const D = Math.PI / 180;
 const LINK_TOL = 10;      // track ends this close join up
@@ -27,8 +29,7 @@ const r1 = v => Math.round(v * 10) / 10;
 
 // ---------------------------------------------------------------- notes
 
-const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-export const noteName = m => NAMES[m % 12] + (Math.floor(m / 12) - 1);
+export const noteName = m => KEYS[m % 12] + (Math.floor(m / 12) - 1);
 export const NOTES = Array.from({ length: 37 }, (_, i) => 60 + i); // C4 to C7
 
 // ---------------------------------------------------------------- geometry
@@ -817,6 +818,23 @@ function padRect(p) {
   const P = (dx, dy) => rotPt([x + dx, y + dy], o, t).map(r1);
   return { L: P(-h, 0), Rt: P(h, 0), BL: P(-h + (p.style === 'drum' ? 4 : 0), dep), BR: P(h - (p.style === 'drum' ? 4 : 0), dep), x, y };
 }
+// ---- the piano keys: a row of flat bars, side by side along a slope
+const PIANO = Array.from({ length: 61 }, (_, i) => 36 + i); // C2 to C7
+const KEY_GAP = 4;
+export function keyRow(p, music = musicOf()) {
+  const t = (p.tilt || 0) * D, c = Math.cos(t), s = Math.sin(t), n = Math.max(1, Math.round(p.n || 1)), w = p.kw, W = n * w + (n - 1) * KEY_GAP;
+  return Array.from({ length: n }, (_, i) => {
+    const u = -W / 2 + i * (w + KEY_GAP), at = q => [r1(p.x + q * c), r1(p.y + q * s)];
+    return { i, a: at(u), b: at(u + w), note: Math.min(108, scaleStep(music, p.note ?? 60, p.down ? n - 1 - i : i)) };
+  });
+}
+function keyEnds(p) { const ks = keyRow(p); return [ks[0].a, last(ks).b]; }
+// ---- the horn: a rubber bulb, and a brass flare as long as HORN_L at size 1
+const HORN_L = 78;
+export function hornShape(p) {
+  const k = p.size || 1, t = (p.tilt || 0) * D, at = (u, v) => rotPt([p.x + (u - 32) * k, p.y + v * k], [p.x, p.y], t).map(r1);
+  return { bulb: at(0, 0), r: r1(17 * k), mouth: at(HORN_L, 0), t0: at(4, -16), t1: at(HORN_L, -27), b0: at(4, 16), b1: at(HORN_L, 27) };
+}
 const endOpts = [['auto', 'Auto'], ['open', 'Fly off'], ['drop', 'Drop'], ['stop', 'Stop']];
 
 function normDeg(a) {
@@ -1329,7 +1347,7 @@ export const TYPES = {
 
   pad: {
     label: 'Pad / Block', cat: 'Sound', prefix: 'PD', instrument: true,
-    blurb: 'Bounce pad, Drum, Wood block, or Cymbal in one easy-to-aim part. Drag the ends to resize and tilt.',
+    blurb: 'Bounce pad, Drum, Wood block, Cymbal or Gong in one easy-to-aim part. Drag the ends to resize and tilt.',
     create: (x, y) => ({ x, y, w: 80, tilt: 0, style: 'pad', tension: 0.5, snare: false, depth: 44, tone: 760, kind: 'crash', spring: 0.5, stand: 0 }),
     move(p, dx, dy) {
       if (p.pts) { p.pts = p.pts.map(q => add(q, dx, dy)); return; }
@@ -1354,6 +1372,7 @@ export const TYPES = {
     gap(p, x, y) {
       if (p.pts) { const [p0, p1, p2, p3] = woodPts(p); return Math.min(segGap(x, y, p0, p1), segGap(x, y, p1, p2), segGap(x, y, p2, p3), segGap(x, y, p3, p0)) - 1; }
       const g = padRect(p);
+      if (p.style === 'gong') return Math.hypot(x - g.x, y - g.y) - p.w / 2;
       return segGap(x, y, g.L, g.Rt) - 2;
     },
     handles(p) {
@@ -1403,6 +1422,10 @@ export const TYPES = {
           type: 'seg', a, b, r: 1.5, e: p.e ?? 0.3, mu: p.mu ?? 0.5, mat: 'wood', ...(p.tone ? { snd: { tone: p.tone } } : {}),
         }));
         out.inst(p, segs, { kind: 'wood', pts }, 0.3 * (p.w / 80));
+      } else if (st === 'gong') {
+        // a round plate, face on, hung from two cords
+        const r = p.w / 2;
+        out.inst(p, [{ type: 'circle', c: [g.x, g.y], r, e: p.e ?? 0.35, mu: 0.2, mat: 'gong', snd: { size: p.w } }], { kind: 'gong', c: [g.x, g.y], r }, 0.5 * (p.w / 110) ** 2);
       } else if (st === 'cymbal') {
         const kind = p.kind || 'crash';
         if (p.on && out.rotorById[p.on]) {
@@ -1428,18 +1451,19 @@ export const TYPES = {
     ends: () => [],
     fields: [
       ...G('Type',
-        { label: 'Surface', kind: 'seg', options: [['pad', 'Bounce pad'], ['drum', 'Drum'], ['wood', 'Wood block'], ['cymbal', 'Cymbal']],
+        { label: 'Surface', kind: 'seg', options: [['pad', 'Bounce pad'], ['drum', 'Drum'], ['wood', 'Wood block'], ['cymbal', 'Cymbal'], ['gong', 'Gong']],
           when: p => !p.pts,
           get: p => p.style || 'pad', set: (p, v) => {
             p.style = v;
             delete p.e; delete p.mu;
             if (v === 'drum') p.depth = p.depth && p.depth > 30 ? p.depth : 44;
             if (v === 'wood') p.depth = p.depth && p.depth <= 36 ? p.depth : 28;
+            if (v === 'gong') p.w = Math.max(p.w, 100);
           } },
       ),
       ...G('Shape',
         range('Width', p => Math.round(p.w), (p, v) => { p.w = v; if (p.dw != null) p.dw = v + 2; }, 30, 240, 2, ' px', { when: p => !p.pts }),
-        range('Tilt', p => p.tilt || 0, (p, v) => { p.tilt = v || 0; }, -180, 180, 1, '°'),
+        range('Tilt', p => p.tilt || 0, (p, v) => { p.tilt = v || 0; }, -180, 180, 1, '°', { when: p => p.style !== 'gong' }),
         range('Size', p => p.size || 1, (p, v) => { p.size = v === 1 ? undefined : v; }, 0.5, 3, 0.05, '×', { when: p => !!p.pts }),
         range('Depth', p => p.depth ?? (p.style === 'drum' ? 44 : 28), (p, v) => { p.depth = v; }, 16, 140, 2, ' px', { when: p => !p.pts && (p.style === 'drum' || p.style === 'wood') }),
       ),
@@ -1453,10 +1477,89 @@ export const TYPES = {
       ...G('Feel',
         range('Rocking spring', p => p.spring ?? 0.5, (p, v) => { p.spring = v; }, 0.05, 1, 0.05, '', { when: p => p.style === 'cymbal' && !p.on }),
         range('Stand height', p => p.stand || 0, (p, v) => { p.stand = v; }, 0, 300, 5, ' px', { when: p => p.style === 'cymbal' && !p.on, hint: '0 = floating / mountable' }),
-        range('Bounce', p => p.e ?? (p.style === 'cymbal' ? 0.45 : p.style === 'wood' ? 0.3 : 0.86), (p, v) => { p.e = v; }, 0, 1, 0.02, '', { when: p => p.style !== 'drum' }),
+        range('Bounce', p => p.e ?? (p.style === 'cymbal' ? 0.45 : p.style === 'wood' ? 0.3 : p.style === 'gong' ? 0.35 : 0.86), (p, v) => { p.e = v; }, 0, 1, 0.02, '', { when: p => p.style !== 'drum' }),
         range('Grip', p => p.mu ?? (p.style === 'wood' ? 0.5 : 0.02), (p, v) => { p.mu = v; }, 0, 1, 0.02, '', { when: p => p.style === 'pad' || p.style === 'wood' }),
       ),
       ...G('Mounting', { ...mountField, when: p => !p.pts }),
+    ],
+  },
+
+  keys: {
+    label: 'Piano keys', cat: 'Sound', prefix: 'PK', instrument: true,
+    blurb: 'A row of sprung keys going up the scale. Each one dips under a ball, plays its note and throws the ball on. Drag the ends to stretch and slope it.',
+    create: (x, y) => ({ x, y, n: 5, kw: 46, tilt: 12, note: 60, spring: 0.5, e: 0.7 }),
+    move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
+    // turned over, the notes run the other way, as a mirror would have it
+    flip(p) { p.tilt = -(p.tilt || 0); p.down = !p.down || undefined; },
+    rotate(p, deg, cx, cy) { [p.x, p.y] = rotAbout([p.x, p.y], cx, cy, deg); p.tilt = normDeg((p.tilt || 0) + deg); },
+    anchor: p => [p.x, p.y],
+    gap(p, x, y) { const [a, b] = keyEnds(p); return segGap(x, y, a, b) - 2; },
+    handles(p) { const [a, b] = keyEnds(p); return [{ key: 'L', x: r1(a[0]), y: r1(a[1]) }, { key: 'R', x: r1(b[0]), y: r1(b[1]) }]; },
+    drag(p, key, mx, my) {
+      const [a, b] = keyEnds(p), [ox, oy] = key === 'L' ? b : a, sg = key === 'L' ? -1 : 1;
+      p.kw = Math.round(clamp((Math.hypot(mx - ox, my - oy) - (p.n - 1) * KEY_GAP) / p.n, 28, 120));
+      p.tilt = Math.round(clamp(Math.atan2(sg * (my - oy), sg * (mx - ox)) / D, -60, 60));
+      const [a2, b2] = keyEnds(p), [qx, qy] = key === 'L' ? b2 : a2;
+      p.x = r1(p.x + ox - qx); p.y = r1(p.y + oy - qy);
+      return `${p.n} keys, ${p.kw} px each · ${p.tilt}°`;
+    },
+    compile(p, out) {
+      const ks = keyRow(p, out.music), sp = p.spring ?? 0.5;
+      const soft = softness(5000 + 30000 * sp, p.e ?? 0.7, 14);
+      out.inst(p, ks.map(k => ({ type: 'seg', a: k.a, b: k.b, r: 2, e: p.e ?? 0.7, mu: 0.05, mat: 'key', key: p.id + ':' + k.i, note: k.note, soft, snd: { i: k.i } })),
+        { kind: 'keys', keys: ks, w: p.kw, tilt: p.tilt || 0 }, 0.12 * p.n);
+    },
+    ends: () => [],
+    fields: [
+      ...G('Sound', { ...instNote(PIANO, 60), label: 'First note', hint: 'the rest go up from it: the white notes, or the machine\u2019s scale if it has one' },
+        { label: 'Low note', kind: 'seg', options: [['left', 'On the left'], ['right', 'On the right']], get: p => (p.down ? 'right' : 'left'), set: (p, v) => { p.down = v === 'right' || undefined; } }),
+      ...G('Shape',
+        range('Keys', p => p.n, (p, v) => { p.n = v; }, 1, 16, 1),
+        range('Key width', p => p.kw, (p, v) => { p.kw = v; }, 28, 120, 1, ' px'),
+        range('Slope', p => p.tilt || 0, (p, v) => { p.tilt = v || 0; }, -60, 60, 1, '°'),
+      ),
+      ...G('Feel',
+        range('Spring', p => p.spring ?? 0.5, (p, v) => { p.spring = v; }, 0.05, 1, 0.05, '', { hint: 'soft keys sink further under a ball' }),
+        range('Bounce', p => p.e ?? 0.7, (p, v) => { p.e = v; }, 0.1, 0.95, 0.01),
+      ),
+      ...G('Mounting', mountField),
+    ],
+  },
+
+  horn: {
+    label: 'Horn', cat: 'Sound', prefix: 'HN', instrument: true,
+    blurb: 'A squeeze-bulb horn. A ball that lands on it squeezes the bulb and it honks.',
+    create: (x, y) => ({ x, y, size: 1, tilt: -20, note: 58, e: 0.55 }),
+    move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
+    flip(p) { p.tilt = normDeg(180 - (p.tilt || 0)); },
+    rotate(p, deg, cx, cy) { [p.x, p.y] = rotAbout([p.x, p.y], cx, cy, deg); p.tilt = normDeg((p.tilt || 0) + deg); },
+    anchor: p => [p.x, p.y],
+    gap(p, x, y) { const h = hornShape(p); return Math.min(Math.hypot(x - h.bulb[0], y - h.bulb[1]) - h.r, segGap(x, y, h.bulb, h.mouth) - h.r); },
+    handles: p => { const h = hornShape(p); return [{ key: 'mouth', x: r1(h.mouth[0]), y: r1(h.mouth[1]) }]; },
+    drag(p, key, mx, my) {
+      const h = hornShape(p), dx = mx - h.bulb[0], dy = my - h.bulb[1], [bx, by] = h.bulb;
+      p.size = Math.round(clamp(Math.hypot(dx, dy) / HORN_L, 0.5, 2.5) * 20) / 20;
+      p.tilt = Math.round(Math.atan2(dy, dx) / D);
+      const h2 = hornShape(p); p.x = r1(p.x + bx - h2.bulb[0]); p.y = r1(p.y + by - h2.bulb[1]);
+      return `${p.size}× · ${p.tilt}°`;
+    },
+    compile(p, out) {
+      const h = hornShape(p), m = { e: p.e ?? 0.55, mu: 0.15, mat: 'horn', note: p.note ?? 58 };
+      // the bulb, and the flare closed over its mouth so no ball can lodge in it
+      out.inst(p, [
+        { type: 'circle', c: h.bulb, r: h.r, ...m },
+        { type: 'seg', a: h.t0, b: h.t1, r: 1.5, ...m }, { type: 'seg', a: h.b0, b: h.b1, r: 1.5, ...m }, { type: 'seg', a: h.t1, b: h.b1, r: 1.5, ...m },
+      ], { kind: 'horn', ...h, tilt: p.tilt || 0, size: p.size || 1, note: p.note ?? 58 }, 0.35 * (p.size || 1) ** 2);
+    },
+    ends: () => [],
+    fields: [
+      ...G('Sound', instNote(PIANO, 58)),
+      ...G('Shape',
+        range('Size', p => p.size || 1, (p, v) => { p.size = v; }, 0.5, 2.5, 0.05, '×'),
+        range('Points', p => p.tilt || 0, (p, v) => { p.tilt = v || 0; }, -180, 180, 1, '°', { hint: '0 is to the right, -90 straight up' }),
+      ),
+      ...G('Feel', range('Bounce', p => p.e ?? 0.55, (p, v) => { p.e = v; }, 0, 0.9, 0.02)),
+      ...G('Mounting', mountField),
     ],
   },
 
@@ -1751,9 +1854,12 @@ export const TYPES = {
     label: 'Ball drop', cat: 'Motion', prefix: 'D', blurb: 'Lets balls in from above. Balls that fall out of the machine come back here.',
     create: (x, y) => ({ x, y, every: 1.2 }),
     move(p, dx, dy) { p.x += dx; p.y += dy; },
-    compile(p, out) { out.spawn(p, { id: p.id, x: p.x, y: p.y, every: p.every }); },
+    compile(p, out) { out.spawn(p, { id: p.id, x: p.x, y: p.y, every: p.every, ...(p.wobble != null ? { wobble: p.wobble } : {}), ...(out.inTime ? { inTime: true } : {}) }); },
     ends: p => [{ x: p.x, y: p.y, kind: 'drop' }],
-    fields: [range('Every', p => p.every, (p, v) => { p.every = v; }, 0.3, 8, 0.05, ' s', { hint: 'how often it lets the next ball go' })],
+    fields: [
+      range('Every', p => p.every, (p, v) => { p.every = v; }, 0.3, 8, 0.05, ' s', { hint: 'how often it lets the next ball go' }),
+      range('Wobble', p => p.wobble ?? 6, (p, v) => { p.wobble = v === 6 ? undefined : v; }, 0, 40, 1, ' px/s', { hint: 'a small random push sideways, so no two balls fall alike. 0 lets every ball go exactly the same way, for a tune' }),
+    ],
   },
 
   ball: {
@@ -1888,7 +1994,7 @@ for (const k of ['move', 'flip', 'rotate', 'anchor', 'compile', 'ends', 'fields'
 export const CATALOG = [
   'track', 'curve', 'loop', 'spiral', 'basket', 'whisk',
   'lever', 'pendulum', 'seesaw', 'spinner', 'flipper', 'tbranch', 'dumper', 'band', 'portal', 'lift', 'drop', 'ball',
-  'bell', 'pad', 'chime', 'string', 'harp',
+  'bell', 'pad', 'chime', 'keys', 'string', 'harp', 'horn',
   'deco_plate', 'deco_plaque', 'deco_wheel',
 ];
 
@@ -1897,8 +2003,8 @@ export const CATALOG = [
 function builder() {
   const out = {
     rails: [], rotors: [], helices: [], funnels: [], solids: [], portals: [], lift: null, spawns: [], balls: [],
-    deco: { bells: [], chimes: [], pads: [], woods: [], plates: [], harps: [], drums: [], strings: [], bumpers: [], bands: [], portals: [], decos: [] },
-    own: {}, pickup: null, rotorById: {},
+    deco: { bells: [], chimes: [], pads: [], woods: [], plates: [], harps: [], drums: [], strings: [], bumpers: [], bands: [], keys: [], horns: [], gongs: [], portals: [], decos: [] },
+    own: {}, pickup: null, rotorById: {}, music: musicOf(),
   };
   const own = p => out.own[p.id] || (out.own[p.id] = { rails: [], rotors: [], helices: [], funnels: [], solids: [], portals: [], lift: false, spawns: [], balls: [] });
   out.ownOf = own;
@@ -1927,7 +2033,7 @@ function builder() {
       return;
     }
     for (const sh of shapes) out.solid(p, { ...sh, inst: true, id: p.id });
-    const list = { bell: 'bells', chime: 'chimes', drum: 'drums', string: 'strings', bumper: 'bumpers', band: 'bands', pad: 'pads', wood: 'woods', cymbal: 'pads' }[deco.kind];
+    const list = { keys: 'keys', horn: 'horns', gong: 'gongs', bell: 'bells', chime: 'chimes', drum: 'drums', string: 'strings', bumper: 'bumpers', band: 'bands', pad: 'pads', wood: 'woods', cymbal: 'pads' }[deco.kind];
     if (list) out.deco[list].push({ ...deco, id: p.id });
   };
   out.portal = (p, def) => {
@@ -1966,19 +2072,23 @@ for (const t of GLUABLE) { const T = TYPES[t]; T.glue = true; T.fields = [...(T.
 export const VOICES = [
   ['natural', 'Its own sound'], ['piano', 'Piano'], ['marimba', 'Marimba'], ['xylo', 'Xylophone'], ['glock', 'Glockenspiel'],
   ['bell', 'Bell'], ['kalimba', 'Kalimba'], ['pluck', 'Guitar pluck'], ['steeldrum', 'Steel drum'], ['wood', 'Wood block'],
-  ['kick', 'Kick drum'], ['snare', 'Snare'], ['tom', 'Tom'], ['hat', 'Hi-hat'], ['clap', 'Clap'], ['blip', 'Synth blip'], ['silent', 'Silent'],
+  ['kick', 'Kick drum'], ['snare', 'Snare'], ['tom', 'Tom'], ['hat', 'Hi-hat'], ['clap', 'Clap'], ['cowbell', 'Cowbell'], ['tambourine', 'Tambourine'], ['gong', 'Gong'],
+  ['horn', 'Horn'], ['blip', 'Synth blip'], ['silent', 'Silent'],
 ];
-export const PITCHED = new Set(['piano', 'marimba', 'xylo', 'glock', 'bell', 'kalimba', 'pluck', 'steeldrum', 'wood', 'tom', 'blip']);
+export const PITCHED = new Set(['piano', 'marimba', 'xylo', 'glock', 'bell', 'kalimba', 'pluck', 'steeldrum', 'wood', 'tom', 'cowbell', 'gong', 'horn', 'blip']);
 export const VOICE_NOTES = Array.from({ length: 49 }, (_, i) => 36 + i);   // C2 to C6
 export const SWATCHES = ['#ff5722', '#f59e0b', '#facc15', '#22c55e', '#14b8a6', '#0ea5e9', '#6366f1', '#a855f7', '#ec4899', '#f8fafc', '#64748b', '#1c1c1e'];
 export const BURSTS = [['sparks', 'Sparks'], ['confetti', 'Confetti'], ['rings', 'Rings'], ['notes', 'Notes'], ['none', 'None']];
 export const TRAILS = [['short', 'Short'], ['long', 'Long'], ['glow', 'Glow'], ['off', 'Off']];
 // parts that are there to be struck light up when hit unless told not to
-const STRUCK = new Set(['bell', 'chime', 'pad', 'string', 'band', 'harp']);
+const STRUCK = new Set(['bell', 'chime', 'pad', 'string', 'band', 'harp', 'keys', 'horn']);
+// parts with more than one note keep them, whatever voice plays them
+const isHarp = p => p.type === 'track' && !!p.harpDeco;
+export const multiNote = p => p.type === 'keys' || isHarp(p);
 export function fxDefault(p) {
   return STRUCK.has(p.type) || (p.type === 'track' && p.harpDeco) ? { glow: true, burst: 'sparks' } : { glow: false, burst: 'none' };
 }
-const SOUND_LABEL = /^(note|ring|snare wires|wood tone|cymbal kind|ratchet click|ding|play mode|material|plays|sounds like|volume)$/i;
+const SOUND_LABEL = /^(note|first note|low note|ring|snare wires|wood tone|cymbal kind|ratchet click|ding|play mode|material|plays|sounds like|volume)$/i;
 const STYLE_LABEL = /^(paint|colou?r|custom colour|glow when hit|hit effect|text|trail|ball colour)$/i;
 // which tab a field sits on
 export function tabOf(fd, type) {
@@ -1994,12 +2104,14 @@ const tidy = o => { for (const k in o) if (o[k] === undefined) delete o[k]; retu
 const setVoice = (p, o) => { const v = tidy({ ...(p.voice || {}), ...o }); if (v) p.voice = v; else delete p.voice; };
 const setFx = (p, o) => { const v = tidy({ ...(p.fx || {}), ...o }); if (v) p.fx = v; else delete p.fx; };
 const voiceOf = p => p.voice || {};
+// the note a part's other voice plays: the one picked for it, else the part's own
+export const voiceNote = p => voiceOf(p).note ?? p.note ?? 72;
 const fxGet = (p, k) => (p.fx && p.fx[k] !== undefined ? p.fx[k] : fxDefault(p)[k]);
 const fxSet = (p, k, v) => setFx(p, { [k]: v === fxDefault(p)[k] ? undefined : v });
 const SOUND_FIELDS = G('Voice',
   { label: 'Sounds like', kind: 'voice', tab: 'sound', get: p => voiceOf(p).name || 'natural', set: (p, v) => setVoice(p, { name: v === 'natural' ? undefined : v }),
     hint: 'whatever it is made of, a ball hitting it plays this' },
-  { label: 'Plays', kind: 'note', tab: 'sound', notes: VOICE_NOTES, get: p => voiceOf(p).note ?? p.note ?? 72, set: (p, v) => setVoice(p, { note: +v }), when: p => PITCHED.has(voiceOf(p).name) },
+  { label: 'Plays', kind: 'note', tab: 'sound', notes: VOICE_NOTES, get: p => voiceNote(p), set: (p, v) => setVoice(p, { note: +v }), when: p => PITCHED.has(voiceOf(p).name) && !multiNote(p) },
   range('Volume', p => voiceOf(p).vol ?? 1, (p, v) => setVoice(p, { vol: v === 1 ? undefined : v }), 0, 2, 0.05, '×', { tab: 'sound', when: p => voiceOf(p).name !== 'silent' }),
 );
 const STYLE_FIELDS = G('Effects',
@@ -2035,6 +2147,7 @@ for (const T of Object.values(TYPES)) if (T.fields) T.fields = inOrder(T.fields)
 export function eventPart(e, owner = {}) {
   switch (e.type) {
     case 'hit': return e.part || owner[e.id] || e.id || null;
+    case 'harp': return owner[e.id] || e.id || null;
     case 'land': return owner[e.rail] || e.rail || null;
     case 'limit': return e.rotor ? owner[e.rotor.id] || e.rotor.id : null;
     case 'kick': case 'click': case 'flip': return owner[e.id] || e.id || null;
@@ -2078,6 +2191,8 @@ export function compile(scene) {
   const parts = clone(scene.parts);
   lastScene = scene;
   const out = builder();
+  out.music = musicOf(scene);
+  out.inTime = !!(scene.beat && scene.beat.on);   // its drops keep to their beat
   // hosts first, so whatever is mounted or glued on them has a body to join:
   // the frame's parts, then what rides on those, then what rides on that.
   // Every part gets an entry, even one that only draws (a decoration), so
@@ -2118,7 +2233,7 @@ export function compile(scene) {
     own: out.own,
     real: isReal(scene),
     // what each part sounds like and looks like, where it was changed
-    voices: Object.fromEntries(parts.filter(p => p.voice).map(p => [p.id, p.voice])),
+    voices: Object.fromEntries(parts.filter(p => p.voice).map(p => [p.id, { ...p.voice, note: voiceNote(p), ...(multiNote(p) ? { multi: true } : {}) }])),
     // which part each rail, body, coil, funnel and drop belongs to, for sound and effects
     owner: Object.fromEntries(Object.entries(out.own).flatMap(([pid, o]) => [...o.rails, ...o.rotors, ...o.helices, ...o.funnels, ...o.spawns, ...o.portals].map(id => [id, pid]))),
     fx: Object.fromEntries(parts.map(p => [p.id, { ...fxDefault(p), ...p.fx }])),
@@ -2263,7 +2378,8 @@ const NAMES_SF = {
   PAD2: 'Right bounce pad', WOOD: 'Wood block', PLATE: 'Plate', LIFT: 'Chain lift',
 };
 
-export function fromLayout(L, name = 'Summer Fantasy') {
+export const SCULPTURE = 'George Rhoads Sculpture';
+export function fromLayout(L, name = SCULPTURE) {
   L = clone(L);
   const parts = [];
   const coilOfFunnel = new Set(L.funnels.map(f => f.helix));
@@ -2368,6 +2484,13 @@ export const PRESETS = {
   blank() {
     return { v: SCENE_VERSION, name: 'My machine', origin: 'blank', parts: [], bounds: [0, 0, 1200, 800], fit: [0, 0, 1200, 800], balls: 8, minBalls: 0 };
   },
+  // what the app opens on: a drop letting two balls go onto a straight track
+  starter() {
+    const s = { ...PRESETS.blank(), balls: 2 };
+    newPart(s, 'drop', 430, 190).every = 1.6;
+    newPart(s, 'track', 590, 309).pts = [[370, 290], [810, 328]];
+    return s;
+  },
 };
 
 // ---------------------------------------------------------------- editing
@@ -2383,7 +2506,7 @@ export function partName(p) {
   const n = (p.id.match(/\d+$/) || [''])[0];
   if (p.type === 'track' && p.harpDeco) return 'Harp' + (n ? ' ' + n : '');
   if (p.type === 'pad' && p.style && p.style !== 'pad') {
-    const lb = { drum: 'Drum', wood: 'Wood block', cymbal: 'Cymbal' }[p.style] || T.label;
+    const lb = { drum: 'Drum', wood: 'Wood block', cymbal: 'Cymbal', gong: 'Gong' }[p.style] || T.label;
     return lb + (n ? ' ' + n : '');
   }
   if (p.type === 'bell' && p.style === 'bumper') return 'Bumper' + (n ? ' ' + n : '');
@@ -2404,7 +2527,7 @@ export function remount(p, hostId, frameOf) {
   else {
     if (p.cx != null) [p.cx, p.top] = f([p.cx, p.top]);
     else [p.x, p.y] = f([p.x, p.y]);
-    if (p.type === 'pad' && turn) p.tilt = Math.round((p.tilt || 0) + turn) || undefined;
+    if (['pad', 'keys', 'horn'].includes(p.type) && turn) p.tilt = Math.round((p.tilt || 0) + turn) || undefined;
     if (p.type === 'portal' && turn) p.angle = Math.round((p.angle || 0) + turn);
   }
   if (hostId) p.on = hostId; else { delete p.on; delete p.glue; delete p.mountSocket; }
@@ -2653,6 +2776,45 @@ export const CORE_COMPONENTS = [
 ];
 
 // a kit is several parts placed together; returns them all
+// ---- the notes of a machine
+// the field that sets the note a part really plays, if it has one
+export function noteField(p) {
+  const T = TYPES[p.type];
+  if (!T || !T.fields) return null;
+  return T.fields.find(f => f.kind === 'note' && (!f.when || f.when(p)) && (f.label === 'Plays' || multiNote(p) || !voiceOf(p).name || voiceOf(p).name === 'natural')) || null;
+}
+// with a scale set, a new instrument takes the next note of the key's chord
+function tuneNew(scene, p) {
+  const m = musicOf(scene), f = noteField(p);
+  if (!f || !scaled(m)) return;
+  let was = null;
+  for (const q of scene.parts) { const g = noteField(q); if (g && !multiNote(q)) was = g.get(q); }
+  f.set(p, fitNote(m, chordNote(m, multiNote(p) ? null : was, f.get(p)), f.notes || NOTES));
+}
+// the notes to offer for a field: the scale's, and the one it is on now
+export function notesFor(scene, f, now) {
+  const m = musicOf(scene), all = f.notes || NOTES;
+  return all.filter(n => n === now || inScale(m, n));
+}
+// move every note to the nearest one in the scale; says how many moved
+export function fitNotes(scene) {
+  const m = musicOf(scene);
+  let n = 0;
+  for (const p of scene.parts) {
+    const f = noteField(p); if (!f) continue;
+    const was = f.get(p), to = fitNote(m, was, f.notes || NOTES);
+    if (to !== was) { f.set(p, to); n++; }
+  }
+  return n;
+}
+// does a ball hitting this part make a sound of its own?
+export function sounds(p) {
+  const T = TYPES[p.type];
+  if (!T || p.type === 'ball') return false;
+  if (p.voice && p.voice.name && p.voice.name !== 'natural') return true;
+  return !!(T.instrument || isHarp(p) || (p.rotor && p.rotor.sound));
+}
+
 export function newKit(scene, type, x, y) {
   const T = TYPES[type];
   return T.kit ? T.kit(scene, x, y) : [newPart(scene, type, x, y)];
@@ -2665,6 +2827,7 @@ export function newPart(scene, type, x, y) {
   delete body.type;
   const p = { id: uniqueId(scene, T.prefix), type: realType, ...body };
   if (type === 'harp') p.name = 'Harp ' + p.id.replace(/\D/g, '');
+  tuneNew(scene, p);
   scene.parts.push(p);
   return p;
 }
@@ -2776,6 +2939,9 @@ export function validateScene(s) {
     if (!good(p.id) || seen.has(p.id)) { let n = 1; while (ids.has('P' + n)) n++; p.id = 'P' + n; ids.add(p.id); }
     seen.add(p.id);
   }
+  // the key, the scale and the mix are only kept when they say something
+  if (s.music != null) { const m = musicOf(s); if (scaled(m)) s.music = m; else delete s.music; }
+  if (s.mix != null) { const m = tidyMix(mixOf(s)); if (m) s.mix = m; else delete s.mix; }
   const migrated = migrate(s);
   for (const p of migrated.parts) {
     if (!TYPES[p.type]) {

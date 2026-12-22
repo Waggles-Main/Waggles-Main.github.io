@@ -7,7 +7,7 @@ import {
   TYPES, CATALOG, CORE_COMPONENTS, newPart, newKit, duplicatePart, movePart, flipPart, canFlip, partEnds, partName,
   nearestOnPoly, NOTES, noteName, SNAP_PX, lineTrack, slopeText, woodPts, remount, rotorAt, strikeHead, isLever,
   riders, pivotOf, mountSockets, attachPoints, packComponent, instantiateComponent, parseComponent,
-  rotatePart, canRotate, partCenter, tabOf, VOICES, SWATCHES,
+  rotatePart, canRotate, partCenter, tabOf, VOICES, SWATCHES, notesFor,
 } from './scene.js';
 import { beatLines, soundRef } from './beat.js';
 
@@ -82,6 +82,7 @@ const liftBox = L => [L.bottom[0] - L.R - 10, L.top[1] - L.R - 10, L.bottom[0] +
 const hopper = s => [s.x - 24, s.y - BALL_R - 40, s.x + 24, s.y - BALL_R - 2];
 function padPoly(p) {
   const x = p.x ?? p.cx, y = p.y ?? p.top;
+  if (p.style === 'gong') return Array.from({ length: 24 }, (_, i) => [x + (p.w / 2) * Math.cos(i * Math.PI / 12), y + (p.w / 2) * Math.sin(i * Math.PI / 12)]);
   const h = p.style === 'wood' ? (p.depth ?? 28) : p.style === 'drum' ? (p.depth ?? 44) : p.style === 'cymbal' ? 12 : (p.h || 26);
   const c = Math.cos((p.tilt || 0) * Math.PI / 180), s = Math.sin((p.tilt || 0) * Math.PI / 180);
   const y0 = p.style === 'cymbal' ? -6 : 0;
@@ -108,6 +109,8 @@ const ICONS = {
   basket: '<path d="M24 40 L6 10 M24 40 L15 7 M24 40 L24 6 M24 40 L33 7 M24 40 L42 10" stroke-width="2.5"/><ellipse cx="24" cy="40" rx="5" ry="2" stroke-width="2"/>',
   tbranch: '<path d="M16 4 L22 16 M32 4 L26 16" stroke-width="2.5"/><path d="M12 24 L24 30 L36 18" stroke-width="3"/><path d="M24 30 L24 36" stroke-width="2.5"/><path d="M4 38 L14 32 M44 38 L34 32" stroke-width="3"/>',
   lever: '<path d="M12 22 L40 30" stroke-width="3.5"/><path d="M22 25 L10 10" stroke-width="2.5"/><circle cx="10" cy="10" r="4" fill="currentColor"/><circle cx="22" cy="25" r="3" fill="#fff" stroke-width="2.2"/><path d="M22 25 L8 32" stroke-width="2.2"/><circle cx="8" cy="32" r="3.5" fill="currentColor"/>',
+  keys: '<path d="M4 20 L14 22 M17 23 L27 25 M30 26 L40 28" stroke-width="4.5"/><path d="M9 25 L9 34 M22 28 L22 36 M35 31 L35 38" stroke-width="1.8" stroke-dasharray="2 2"/><path d="M4 34 L42 41" stroke-width="2.5"/><circle cx="22" cy="13" r="4.5" fill="currentColor"/>',
+  horn: '<circle cx="11" cy="28" r="7" stroke-width="2.5" fill="currentColor"/><path d="M17 25 C26 23 34 18 39 9 L43 34 C36 28 27 28 17 30 Z" stroke-width="2.5" fill="currentColor" fill-opacity=".25"/>',
   string: '<path d="M4 24 L24 32 L44 24" stroke-width="2"/><circle cx="4" cy="24" r="3.5" stroke-width="2"/><circle cx="44" cy="24" r="3.5" stroke-width="2"/><circle cx="24" cy="18" r="5" fill="currentColor"/>',
   flipper: '<path d="M8 22 L40 30 L41 33 L8 31 Z" stroke-width="2.5" fill="currentColor" fill-opacity=".3"/><circle cx="9" cy="26" r="5" stroke-width="2.5"/><path d="M14 16 L36 21" stroke-width="1.5" stroke-dasharray="3 3"/>',
   band: '<circle cx="8" cy="12" r="4" stroke-width="2.5"/><circle cx="40" cy="36" r="4" stroke-width="2.5"/><path d="M11 15 L22 30 L37 33" stroke-width="3.5"/><circle cx="22" cy="20" r="4.5" fill="currentColor"/>',
@@ -173,7 +176,8 @@ export class Editor {
   // a machine's id says which save slot it lives in. It is not something to
   // undo: a step back to before the first save would lose the slot, and the
   // machine would be saved a second time under a new one.
-  snapshot() { const { id, ...rest } = this.scene; return JSON.stringify(rest); }
+  // Nor is the number of balls, but it keeps its place in the file.
+  snapshot() { const { id, ...rest } = this.scene; if (rest.balls != null) rest.balls = 0; return JSON.stringify(rest); }
   resetHistory() { this.history = [this.snapshot()]; this.hi = 0; this.select(null); this.sync(); }
   commit() {
     if (this.snapshot() === this.history[this.hi]) return;
@@ -190,7 +194,8 @@ export class Editor {
   restore() {
     const was = this.app.scene, s = JSON.parse(this.history[this.hi]);
     if (was.id) s.id = was.id;
-    // a copy of Summer Fantasy stays a copy, even undone all the way back
+    s.balls = was.balls;
+    // a copy of the sculpture stays a copy, even undone all the way back
     if (this.hi === 0 && s.origin === 'summer') s.name = was.name;
     this.app.scene = s;
     this.group = this.group.filter(id => this.part(id));
@@ -203,6 +208,7 @@ export class Editor {
     $('undo').disabled = this.hi <= 0;
     $('redo').disabled = this.hi >= this.history.length - 1;
     $('grid').setAttribute('aria-pressed', String(this.grid));
+    this.app.edited();
   }
 
   // ---------------------------------------------------------------- selection
@@ -230,7 +236,8 @@ export class Editor {
       $('sel-edit').hidden = false;
       $('sel-name').textContent = partName(p);
       $('sel-flip').hidden = !canFlip(p);
-      if (this.wide.matches && !add) this.openInspector();   // Shift is for picking more, not editing one
+      if (this.app.tune && this.app.tune.open) this.app.tune.mark(id);   // tuning: light its row and stay in the list
+      else if (this.wide.matches && !add) this.openInspector();   // Shift is for picking more, not editing one
       else if (!$('sheet-inspect').hidden) this.renderInspector();
     } else if (!$('sheet-inspect').hidden) this.app.closeSheets();
   }
@@ -1033,7 +1040,16 @@ export class Editor {
       // under the drop: line it up with the fall
       tx = Math.abs(tx - B.x) < 40 ? B.x : snapTo(tx);
       let best = null;
-      for (const l of B.lines) if (!best || Math.abs(l.y - ty) < Math.abs(best.y - ty)) best = l;
+      // past its first bounce the ball is wherever the ghost was on each tick,
+      // as long as this part had no hand in getting it there
+      const wx = ref[0] + dx, wy = ref[1] + dy, G = this.app.ghost, mine = G && G.hits.find(h => h.id === lead.id);
+      if (G) for (const q of G.beats) {
+        if (mine && q.t >= mine.t - 0.02) break;
+        const d = Math.hypot(q.x - wx, q.y + BALL_R - wy);
+        if (d < 34 && (!best || d < best.d)) best = { d, x: q.x, y: q.y + BALL_R, t: q.t, bar: q.bar, beat: q.beat, sub: q.sub };
+      }
+      if (best) tx = best.x;
+      else for (const l of B.lines) if (!best || Math.abs(l.y - ty) < Math.abs(best.y - ty)) best = l;
       ty = best ? best.y : snapTo(ty);
       this.beatAt = best;
     } else { tx = snapTo(tx); ty = snapTo(ty); }
@@ -1444,9 +1460,9 @@ export class Editor {
         inp.onchange = () => { fd.set(this.part(), inp.value); this.changed(true); };
       } else if (fd.kind === 'note') {
         const v = fd.get(p);
-        row.innerHTML = `<label>${esc(fd.label)}</label><div class="noterow"><select>${(fd.notes || NOTES).map(n =>
+        row.innerHTML = `<label>${esc(fd.label)}</label><div class="noterow"><select>${notesFor(this.scene, fd, v).map(n =>
           `<option value="${n}" ${n === v ? 'selected' : ''}>${noteName(n)}</option>`).join('')}</select>
-          <button class="ghost" aria-label="Play the note">Play</button></div>`;
+          <button class="ghost" aria-label="Play the note">Play</button></div>${fd.hint ? `<small class="hint">${esc(fd.hint)}</small>` : ''}`;
         const sel = row.querySelector('select');
         const play = () => this.app.preview(this.part());
         sel.onchange = () => { fd.set(this.part(), +sel.value); this.changed(false); play(); };

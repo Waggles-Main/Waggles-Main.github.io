@@ -19,7 +19,10 @@ import {
   leverCheck, isReal, rotorAt, strikeHead, migrate, remount,
   mountSockets, packComponent, instantiateComponent, parseComponent, flipTrackSide, isTrackSideFlipped,
   rotatePart, canRotate, partCenter, tabOf, eventPart, fxDefault, flipperDef, leverFromRotor, isLegacyLever, groupRank,
+  noteName, noteField, notesFor, fitNotes, keyRow,
 } from '../js/scene.js';
+import { Ghost, ON_BEAT } from '../js/ghost.js';
+import { stamped } from './stamp.mjs';
 import { Sound } from '../js/audio.js';
 import { beatLines, soundRef } from '../js/beat.js';
 import {
@@ -1025,6 +1028,7 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
     'machines/flipper-pinball.rhoadswork.json',
     'machines/portal-loop.rhoadswork.json',
     'machines/scale-strings.rhoadswork.json',
+    'machines/ode-to-joy.rhoadswork.json',
   ];
   const shipped = [PRESETS.summer(), ...exampleFiles.map(f => deserialize(fs.readFileSync(path.join(ROOT, f), 'utf8')))];
   let allSame = true;
@@ -1258,6 +1262,141 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   ok(Math.max(...heads) < 1, 'and its striker rests where it did');
   let comp = true; try { compile(s); compile(deserialize(serialize(s))); } catch { comp = false; }
   ok(comp, 'the converted machine compiles, saved and reopened');
+}
+
+// ---- 44. music on purpose: key and scale, the notes parts really play, the mix
+{
+  const s = PRESETS.blank();
+  const put = (type, note, x) => { const p = newPart(s, type, x, 300); p.note = note; return p; };
+  const four = [61, 64, 66, 70].map((n, i) => put('bell', n, 200 + i * 100));   // C#, E, F#, A#
+  const was = serialize(s), layout = canon(compile(s));
+  ok(!('music' in s) && fitNotes(s) === 0 && serialize(s) === was, 'with no scale set nothing is moved or saved');
+  s.music = { key: 0, scale: 'major' };
+  const moved = fitNotes(s);
+  ok(moved === 3 && four.map(p => p.note).join() === '62,64,67,71', `C major takes C# E F# A# to D E G B (${four.map(p => noteName(p.note)).join(' ')})`);
+  ok(fitNotes(s) === 0, 'fitting twice moves nothing the second time');
+  delete s.music; [61, 64, 66, 70].forEach((n, i) => { four[i].note = n; });
+  ok(canon(compile(s)) === layout, 'a scale with no notes to move leaves the machine as it was');
+
+  const m = PRESETS.blank(); m.music = { key: 7, scale: 'major' };
+  const chord = ['bell', 'bell', 'chime', 'bell'].map(t => newPart(m, t, 400, 300)).map(p => p.note);
+  ok(chord.every(n => [7, 11, 2].includes(n % 12)) && chord.every((n, i) => !i || n > chord[i - 1]), `new instruments climb the key's chord (${chord.map(noteName).join(' ')})`);
+  ok(newPart(PRESETS.blank(), 'bell', 0, 0).note === 81, 'with no scale a new bell is the note it always was');
+  const nf = noteField(newPart(m, 'bell', 0, 0));
+  ok(notesFor(m, nf, 67).every(n => [7, 9, 11, 0, 2, 4, 6].includes(n % 12)) && notesFor(m, nf, 68).includes(68), 'note menus keep to the scale, and still show a note that is off it');
+
+  const row = newPart(m, 'keys', 300, 300); row.n = 8; row.note = 67;
+  const notes = keyRow(row, { key: 7, scale: 'major' }).map(k => k.note);
+  ok(notes.join() === '67,69,71,72,74,76,78,79', `piano keys climb the scale (${notes.map(noteName).join(' ')})`);
+  ok(keyRow({ ...row, note: 60, n: 5 }).map(k => noteName(k.note)).join(' ') === 'C4 D4 E4 F4 G4', 'and with no scale, the white notes');
+
+  // the note shown is the note played
+  const v = PRESETS.blank(), b = newPart(v, 'bell', 300, 300); b.note = 65; b.voice = { name: 'piano' };
+  const d = newPart(v, 'pad', 500, 300); d.voice = { name: 'marimba' };
+  const h = newPart(v, 'harp', 500, 600); h.voice = { name: 'glock' };
+  const L = compile(v), plays = TYPES.bell.fields.find(f => f.label === 'Plays');
+  ok(L.voices[b.id].note === 65 && plays.get(b) === 65 && L.voices[d.id].note === 72, 'a part given a voice but no note plays the note its settings show');
+  ok(L.voices[h.id].multi && eventPart({ type: 'harp', id: h.id, i: 3 }, L.owner) === h.id, 'a harp answers to its own Sound settings, and keeps its notes');
+
+  const raw = { v: 2, parts: [], music: { key: 99, scale: '__proto__' }, mix: { bells: 9, drums: 'x', strings: 0.5, junk: 1 } };
+  const c = deserialize(JSON.stringify({ ...raw, mix: { bells: 9, strings: 0.5, junk: 1 } }));
+  ok(!c.music && canon(c.mix) === canon({ bells: 1.5, strings: 0.5 }), 'a key, scale or mix that makes no sense is cleaned up on opening');
+  const plain = deserialize(JSON.stringify({ v: 2, parts: [], music: { key: 3, scale: 'chromatic' }, mix: { bells: 1 } }));
+  ok(!('music' in plain) && !('mix' in plain), 'and one that says nothing is not kept');
+}
+
+// ---- 45. the ghost ball: what it promises, a real ball does
+{
+  const s = PRESETS.blank(); s.beat = { on: true, bpm: 120, bar: 4, sub: 4, from: null };
+  const d = newPart(s, 'drop', 300, 100); d.every = 8;
+  const pad = newPart(s, 'pad', 300, 420); pad.tilt = 12;
+  const look = new Ghost(s); let slices = 0, slow = 0;
+  while (!look.done) { const t0 = performance.now(); look.run(8); slow = Math.max(slow, performance.now() - t0); slices++; }
+  const hit = look.hits.find(h => h.id === pad.id);
+  // a short string across the ball's way where it will be on a later tick, on
+  // its way down
+  const q = look.beats.find((b, i) => b.t > hit.t + 0.2 && b.y > look.beats[i - 1].y + 40);
+  const str = newPart(s, 'string', q.x, q.y + BALL_R + 1.5); str.pass = true;
+  str.pts = [[q.x - 45, q.y + BALL_R + 1.5], [q.x + 45, q.y + BALL_R + 1.5]];
+  const l = compile(s), heard = [];
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const w = new World(l, { seed }); w.populate(1); let first = null;
+    for (let k = 0; k < 2 / DT; k++) { w.step(DT); for (const e of w.events) if (first == null && e.type === 'hit' && eventPart(e, l.owner) === str.id) first = w.time; w.events.length = 0; }
+    if (first != null) heard.push(first);
+  }
+  const tick = 60 / 120 / 4, off = Math.max(...heard.map(t => Math.abs(t - q.t)));
+  ok(heard.length === 5 && off <= ON_BEAT, `a string put where the ghost is on a tick plays on it in a real run (within ${(off * 1000).toFixed(1)} ms)`);
+  ok(Math.abs(q.t / tick - q.k) < 1e-9 && slow < 30, `the ghost works in small slices (longest ${slow.toFixed(1)} ms of ${slices})`);
+  const none = new Ghost(PRESETS.blank());
+  ok(none.done && !none.hits.length, 'with nothing to drop a ball there is no ghost');
+  const sf = PRESETS.summer(), n = sf.parts.length; new Ghost(sf);
+  ok(sf.parts.length === n, 'and it never touches the machine');
+}
+
+// ---- 46. drops keep time, and Ode to Joy is a tune
+{
+  // a bar that is not a whole number of engine steps must not drift
+  const s = PRESETS.blank(); s.beat = { on: true, bpm: 130, bar: 4, sub: 4, from: null };
+  const d = newPart(s, 'drop', 300, 100); d.every = Math.round((240 / 130) * 1000) / 1000; d.wobble = 0;
+  let l = compile(s), w = new World(l, { seed: 4 }); w.populate(12);
+  let let_go = [];
+  for (let k = 0; k < 120 / DT; k++) { w.step(DT); for (const e of w.events) if (e.type === 'spawn') let_go.push(w.time); w.events.length = 0; }
+  const drift = Math.max(...let_go.map((t, i) => Math.abs(t - let_go[0] - i * d.every)));
+  ok(let_go.length > 60 && drift < 2 * DT, `a drop holds its tempo for two minutes (${(drift * 1000).toFixed(1)} ms)`);
+  // one ball that takes longer to come back than the gap between drops
+  w = new World(l, { seed: 4 }); w.populate(1); let_go = [];
+  newPart(s, 'pad', 300, 700).e = 0.95; l = compile(s); w = new World(l, { seed: 4 }); w.populate(1);
+  for (let k = 0; k < 90 / DT; k++) { w.step(DT); for (const e of w.events) if (e.type === 'spawn') let_go.push(w.time); w.events.length = 0; if (k % 3000 === 2999) w.balls[0].x = 9e9; }
+  const loose = Math.max(...let_go.map(t => { const n = (t - let_go[0]) / d.every; return Math.abs(n - Math.round(n)) * d.every; }));
+  ok(let_go.length > 8 && loose < 2 * DT, `with the beat on, a late ball waits for the next bar (${let_go.length} drops, ${(loose * 1000).toFixed(1)} ms)`);
+
+  const ode = deserialize(fs.readFileSync(path.join(ROOT, 'machines/ode-to-joy.rhoadswork.json'), 'utf8'));
+  const TUNE = 'E E F G G F E D C C D E E D D'.split(' '), grid = 60 / ode.beat.bpm / ode.beat.sub, OL = compile(ode);
+  let right = true, worst = 0;
+  for (const seed of [1, 7, 42]) {
+    const o = new World(OL, { seed }); o.populate(ode.balls); const heard = [];
+    for (let k = 0; k < 19.2 / DT; k++) { o.step(DT); for (const e of o.events) if (e.type === 'hit') heard.push([o.time, noteName(OL.voices[eventPart(e, OL.owner)].note).slice(0, -1)]); o.events.length = 0; }
+    if (heard.length !== 45 || heard.some((h, i) => h[1] !== TUNE[i % 15])) right = false;
+    for (let i = 1; i < heard.length; i++) { const g = (heard[i][0] - heard[i - 1][0]) / grid; worst = Math.max(worst, Math.abs(g - Math.round(g)) * grid); }
+  }
+  ok(right, 'Ode to Joy plays all 15 notes in order, three times through');
+  ok(worst <= 0.025, `every gap is on the grid (worst ${(worst * 1000).toFixed(1)} ms)`);
+  ok(ode.parts.every(p => CATALOG.includes(p.type)) && fitNotes(ode) === 0, 'and it is all ordinary parts, in C major');
+}
+
+// ---- 47. the new instruments take three minutes of balls and keep playing
+for (const [name, make] of [
+  ['piano keys', s => { const p = newPart(s, 'keys', 400, 500); p.n = 6; p.tilt = 9; return p; }],
+  ['level piano keys', s => { const p = newPart(s, 'keys', 400, 500); p.n = 3; p.tilt = 3; return p; }],
+  ['a horn', s => newPart(s, 'horn', 400, 500)],
+  ['a horn pointing up', s => { const p = newPart(s, 'horn', 400, 500); p.tilt = -80; return p; }],
+  ['a gong', s => { const p = newPart(s, 'pad', 400, 500); p.style = 'gong'; p.w = 120; return p; }],
+]) {
+  const s = PRESETS.blank(), p = make(s); newPart(s, 'drop', 400, 150);
+  const l = compile(s), w = new World(l, { seed: 9 }); w.populate(6);
+  let late = 0, all = 0, sane = true;
+  for (let k = 0; k < 180 / DT; k++) {
+    w.step(DT);
+    for (const e of w.events) if (e.type === 'hit' && eventPart(e, l.owner) === p.id) { all++; if (w.time > 160) late++; }
+    w.events.length = 0;
+    if (k % 600 === 0 && !w.balls.every(b => Number.isFinite(b.x) && Number.isFinite(b.y))) sane = false;
+  }
+  ok(sane && w.balls.length === 6 && all > 100 && late > 10, `${name}: played ${all} times in 3 minutes, still ${late} in the last 20 s, all 6 balls going`);
+}
+{
+  // on a moving part, turned over and turned round, they stay themselves
+  const s = PRESETS.blank(), sp = newPart(s, 'spinner', 500, 400);
+  const ps = ['keys', 'horn'].map((t, i) => { const p = newPart(s, t, 500 + 60 * i, 400); p.on = sp.id; return p; });
+  let l; try { l = compile(s); } catch { l = null; }
+  ok(l && ps.every(p => l.own[p.id].mount === sp.id) && l.rotors[0].vis.mounted.length === 2, 'keys and a horn ride on a spinner');
+  const k = newPart(PRESETS.blank(), 'keys', 400, 300), before = keyRow(k); flipPart(k); const after = keyRow(k);
+  ok(before.every((q, i) => { const r = after[after.length - 1 - i]; return q.note === r.note && Math.abs(q.a[0] + r.b[0] - 800) < 0.2 && Math.abs(q.a[1] - r.b[1]) < 0.2; }), 'flipped, a row of keys is its mirror image, notes and all');
+}
+
+// ---- 48. a visit just after an update never mixes old and new scripts
+{
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace(/\r\n/g, '\n');
+  ok(stamped(html) === html, 'index.html carries the version of every script (if not: node test/stamp.mjs)');
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nPASS');
