@@ -149,16 +149,16 @@ B1 and B3 above, with their tests.
 | The instruments still missing from your reference videos: a piano-key part and a horn. Then cowbell, tambourine and gong. | M |
 | A mixer: master volume, reverb, volume per instrument family | S |
 
-### M5. Juice, second pass (P1)
+### M5. Juice, second pass (P1) — Done
 
-| Item | Size |
+| Item | State |
 |---|---|
-| A live music strip: each note as it plays, on a short scrolling timeline. It's the audio visualization, and a way to see a tune's timing. | M |
-| Ripples sized by loudness | S |
-| Every instrument squashes or shakes when hit, the way bells and pads do now | S |
-| Depth: a soft shadow on the backboard, and ball shading by material | S |
-| Reduced-motion setting turns off particles and shake; pause when the tab is hidden | S |
-| A performance check with 40 balls, 150 parts and effects on | S |
+| A live music strip along the bottom (N): time across, pitch up, the beat grid behind it; click a note in Build to pick its part | Done |
+| Ripples sized by loudness | Done |
+| Every part that sounds moves when it is hit; the tests run balls into each one to check | Done |
+| Depth: soft shadows under everything, and shaded balls. Balls get a look for each material in M6. | Done |
+| A Motion setting (Full, Reduced) that starts as the system is set; the sound rests while the tab is hidden | Done |
+| `?bench`: 159 parts, 40 balls, every effect on. 64 fps on average and 50 at the 5th percentile on the desktop it was built on, about 5 ms of work a frame. Not yet run on a mid-range laptop. | Done |
 
 ### M6. Physics depth (P1)
 

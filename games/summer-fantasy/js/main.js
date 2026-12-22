@@ -10,6 +10,7 @@ import { beatOf, beatLines, beatSource } from './beat.js';
 import { KEYS, SCALES, MIX, musicOf, mixOf, tidyMix, scaled } from './music.js';
 import { Ghost } from './ghost.js';
 import { Tune } from './tune.js';
+import { MusicStrip, heard } from './strip.js';
 import { Editor } from './editor.js';
 import {
   createStore, memoryStorage, makeId, migrateLegacy, recoverIndex, listMachines, loadMachine, saveMachine,
@@ -19,12 +20,17 @@ import {
 
 const q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
-const store = q.has('selftest') ? createStore(memoryStorage()) : createStore();
+const store = q.has('selftest') || q.has('bench') ? createStore(memoryStorage()) : createStore();
 migrateLegacy(store);
 recoverIndex(store);
 
 const MAX_BALLS = 40;
 const sound = new Sound();
+const strip = new MusicStrip($('strip'));
+
+// how much moves: what the player chose, or else what their system asks for
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const calm = () => { const v = store.get('sf.motion'); return v ? v === 'less' : lessMotion.matches; };
 
 // ---------------------------------------------------------------- app state
 
@@ -46,6 +52,7 @@ const minBalls = () => app.scene.minBalls ?? 0;
 function makeRenderer() {
   if (app.renderer instanceof StudioRenderer) app.renderer.setWorld(app.world, app.layout);
   else app.renderer = new StudioRenderer(app.world, app.layout);
+  app.renderer.calm = calm();
   app.renderer.showBounds = !!app.bounds;
 }
 
@@ -60,6 +67,7 @@ function load(scene, { balls, warm } = {}) {
   app.world = w; app.follow = null; app.held = null;
   sound.setMix(mixOf(scene));
   app.renderer = null; makeRenderer();   // the last machine's glows and notes stay with it
+  strip.clear();
   editor.resetHistory();
   $('name').textContent = scene.name || 'My machine';
   $('credit').hidden = scene.origin !== 'summer';
@@ -257,7 +265,13 @@ app.saved = () => {
 };
 app.flushSave = flushSave;
 addEventListener('pagehide', () => flushSave());
-document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+// out of sight: save, and let the sound rest. The machine stops with it, since
+// nothing is drawn; Play or Pause stays as the player left it
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flushSave();
+  sound.sleep(document.hidden);
+  last = performance.now();
+});
 
 // ---------------------------------------------------------------- view
 
@@ -345,10 +359,16 @@ app.closeSheets = () => {
   $('tune').setAttribute('aria-pressed', 'false');
   if (editor.sel && app.mode === 'build') $('selbar').hidden = false;
 };
+// show something that sounded: on the part, and on the music strip
+function showHit(e, pid, V = app.layout.voices[pid]) {
+  app.renderer.event(e, pid);
+  const n = heard(e, V);
+  if (n) strip.push(n, pid || e.id, app.renderer.hue(e, pid || e.id), e.t == null ? 0 : Math.max(0, app.world.time - e.t));
+}
 // tapping an instrument while it runs plays it, in whatever voice it was given
 function tapPart(inst) {
   const pid = app.layout.owner[inst.id] || inst.id, V = app.layout.voices[pid];
-  app.renderer.event({ type: 'tap', ...inst }, pid);
+  showHit({ type: 'tap', ...inst }, pid);
   sound.scale = (V && V.vol) ?? 1;
   try {
     if (V && V.name && V.name !== 'natural') { sound.unlock(); if (V.name !== 'silent') sound.voice(V.name, V.multi ? (inst.what === 'harp' ? harpNote(inst.i) : inst.note) : V.note, inst.x, inst.y, 0.8, 'tap:' + pid + (V.multi ? inst.i : '')); }
@@ -385,7 +405,7 @@ app.preview = p => {
     sound.unlock();
     const [x, y] = partAt(p);
     if (p.voice.name !== 'silent') { sound.scale = p.voice.vol ?? 1; sound.voice(p.voice.name, voiceNote(p), x, y, 0.8, 'try:' + p.id); sound.scale = 1; }
-    app.renderer.event && app.renderer.event({ type: 'tap', what: 'voice', id: p.id, x, y }, p.id);
+    showHit({ type: 'tap', what: 'voice', id: p.id, x, y }, p.id);
     return;
   }
   const tap = p.type === 'bell' ? (p.style === 'bumper' ? 'bumper' : 'bell')
@@ -406,14 +426,14 @@ app.preview = p => {
     sound.unlock();
     const inst = { what: tap, id: p.id, note: p.note, ...at };
     sound.scale = (p.voice && p.voice.vol) ?? 1; sound.tap(inst); sound.scale = 1;
-    app.renderer.event && app.renderer.event({ type: 'tap', ...inst }, p.id);
+    showHit({ type: 'tap', ...inst }, p.id);
     return;
   }
   if (!p.rotor || !p.rotor.sound) return;
   sound.unlock();
   const d = rotorAt(p), n = d.sound.note;
-  if (d.sound.kind === 'bell' && d.bell) { sound.tap({ what: 'bell', note: n, id: p.id + ':try', x: d.bell.c[0], y: d.bell.c[1] }); app.renderer.event && app.renderer.event({ type: 'tap', what: 'bell', note: n, id: p.id, x: d.bell.c[0], y: d.bell.c[1] }); }
-  if (d.sound.kind === 'chime' && d.chime) { const c = d.chime; sound.tap({ what: 'chime', note: n, id: p.id + ':try', x: (c.x0 + c.x1) / 2, y: c.y0 }); }
+  if (d.sound.kind === 'bell' && d.bell) { sound.tap({ what: 'bell', note: n, id: p.id + ':try', x: d.bell.c[0], y: d.bell.c[1] }); showHit({ type: 'tap', what: 'bell', note: n, id: p.id, x: d.bell.c[0], y: d.bell.c[1] }, p.id); }
+  if (d.sound.kind === 'chime' && d.chime) { const c = d.chime; sound.tap({ what: 'chime', note: n, id: p.id + ':try', x: (c.x0 + c.x1) / 2, y: c.y0 }); showHit({ type: 'tap', what: 'chime', note: n, id: p.id, x: (c.x0 + c.x1) / 2, y: c.y0 }, p.id); }
 };
 
 // the machine was edited, undone or opened: whatever is worked out from it is stale
@@ -647,6 +667,24 @@ $('more').onclick = $('more-b').onclick = () => {
   w.respawn(b);
   keepCount();
 };
+// the music strip, and how much moves: kept on this device, not with the machine
+function setStrip(on, keep = true) {
+  $('strip').hidden = !on; document.body.classList.toggle('has-strip', on);
+  if (keep) store.set('sf.strip', on ? '1' : '0');
+  if (app.scene) { target = app.mode === 'play' ? fitView() : target; syncMenu(); }
+}
+setStrip(store.get('sf.strip') ? store.get('sf.strip') === '1' : innerWidth > 760, false);
+$('strip').onpointermove = e => { $('strip').style.cursor = app.mode === 'build' && strip.at(e.offsetX, e.offsetY) ? 'pointer' : ''; };
+$('strip').onclick = e => {
+  const n = app.mode === 'build' && strip.at(e.offsetX, e.offsetY);
+  if (n && editor.part(n.id)) editor.select(n.id);
+};
+for (const b of document.querySelectorAll('#m-strip button')) b.onclick = () => setStrip(b.dataset.v === 'on');
+const syncCalm = () => { if (app.renderer) app.renderer.calm = calm(); document.body.classList.toggle('calm', calm()); if (app.scene) syncMenu(); };
+for (const b of document.querySelectorAll('#m-motion button')) b.onclick = () => { store.set('sf.motion', b.dataset.v); syncCalm(); };
+if (lessMotion.addEventListener) lessMotion.addEventListener('change', syncCalm);
+syncCalm();
+
 $('sound').onclick = () => { sound.unlock(); sound.setEnabled(!sound.enabled); syncSound(); };
 function syncSound() {
   $('sound').setAttribute('aria-pressed', String(sound.enabled));
@@ -703,6 +741,7 @@ addEventListener('keydown', e => {
   else if ((e.key === 'p' || e.key === 'P') && app.mode === 'build' && !$('phys').hidden) $('phys').click();
   else if (e.key === 'o' || e.key === 'O') $('bounds').click();
   else if ((e.key === 'u' || e.key === 'U') && app.mode === 'build') app.tune.toggle();
+  else if (e.key === 'n' || e.key === 'N') setStrip($('strip').hidden);
   else if (e.key === '+' || e.key === '=') zoomAt(view.W / 2, view.H / 2, 1.25);
   else if (e.key === '-') zoomAt(view.W / 2, view.H / 2, 0.8);
   else if (e.key === 'Escape' && app.mode === 'play') app.closeSheets();
@@ -980,6 +1019,8 @@ function syncMenu() {
   $('m-frame-row').hidden = !hasFrame;
   for (const b of document.querySelectorAll('#m-frame button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'hide') === !!app.scene.hideFrame));
   syncBeat(); syncMusic(); syncMix();
+  for (const b of document.querySelectorAll('#m-strip button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'on') === !$('strip').hidden));
+  for (const b of document.querySelectorAll('#m-motion button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'less') === calm()));
   const real = isReal(app.scene);
   for (const b of document.querySelectorAll('#m-phys button')) b.setAttribute('aria-pressed', String((b.dataset.v === 'real') === real));
   $('m-phys-note').textContent = real
@@ -1322,9 +1363,11 @@ function tick(now) {
     if (app.ghost && !app.ghost.done) app.ghost.run(8);
   } else if (app.ghost) { app.ghost = null; ghostDue = now; }
   if (app.playing) w.advance(dt, app.speed);
+  const B = beatOf(app.scene), src = B.on && beatSource(app.scene), beatFrom = src ? src.id : null;
   for (const e of w.events) {
     const id = eventPart(e, app.layout.owner), V = id && app.layout.voices[id];
-    app.renderer.event(e, id);
+    if (e.type === 'spawn' && e.t != null && (!beatFrom || e.id === beatFrom)) strip.beatAt = strip.t + e.t - w.time;
+    showHit(e, id, V);
     if (V) sound.voiced(e, V, id); else sound.event(e);
     if (id) app.tune.flash(id);
     tour.onEvent(e);
@@ -1367,6 +1410,8 @@ function tick(now) {
     overlay: refImg && refImg.complete ? c => { c.globalAlpha = refAlpha; c.drawImage(refImg, 0, 0, 1737, 1158); c.globalAlpha = 1; } : null,
   });
 
+  if (!$('strip').hidden) strip.draw(app.playing ? Math.min(dt, 0.05) * app.speed : 0, B.on ? B : null);
+
   if (fpsBox) {
     fpsN++; fpsT += dt;
     if (fpsT > 0.5) { fpsBox.textContent = Math.round(fpsN / fpsT) + ' fps'; fpsN = 0; fpsT = 0; }
@@ -1384,7 +1429,7 @@ if (q.has('summer')) {
   setMode('build');
   const h = $('hint');
   if (h) h.innerHTML = 'Open <b>+ Parts</b> to add parts &middot; Drag empty space to box select &middot; Space or right-drag to pan';
-  if (!q.has('selftest') && !location.hash.startsWith(SHARE_PREFIX) && store.get('sf.tour') !== 'done' && !listMachines(store).length) tour.start();
+  if (!q.has('selftest') && !q.has('bench') && !location.hash.startsWith(SHARE_PREFIX) && store.get('sf.tour') !== 'done' && !listMachines(store).length) tour.start();
 }
 resize();
 Object.assign(view, fitView()); target = null;
@@ -1395,5 +1440,6 @@ if (location.hash.startsWith(SHARE_PREFIX)) openFromHash();
 requestAnimationFrame(t => { last = t; frame(t); });
 
 // for poking at it from the console
-window.SF = { app, view, sound, editor, get world() { return app.world; }, get renderer() { return app.renderer; } };
+window.SF = { app, view, sound, editor, strip, get world() { return app.world; }, get renderer() { return app.renderer; } };
 if (q.has('selftest')) import('../test/ui.mjs').then(m => m.run(window.SF));
+if (q.has('bench')) import('../test/bench.mjs').then(m => m.run(window.SF, +q.get('bench') || 20));

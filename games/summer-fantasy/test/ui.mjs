@@ -476,6 +476,32 @@ export async function run(SF) {
     ok(false, `music menu test threw: ${err && err.stack ? err.stack : err}`);
   }
 
+  // The music strip and the motion setting, from the menu and the keyboard
+  try {
+    const el = document.getElementById('strip'), key = k => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+    app.load(PRESETS.blank(), { balls: 0, warm: 0 }); document.querySelector('#mode [data-mode=build]').click();
+    editor.add('bell'); app.rebuild();
+    if (el.hidden) key('n');
+    const up = document.getElementById('build-dock').getBoundingClientRect().bottom;
+    ok(!el.hidden && up <= el.getBoundingClientRect().top && el.getBoundingClientRect().bottom <= innerHeight + 1, 'strip: runs along the bottom, with the bar above it');
+    editor.select(null); app.preview(app.scene.parts[0]);
+    SF.strip.draw(0, null);
+    const n = SF.strip.notes.at(-1);
+    ok(n && n.id === app.scene.parts[0].id && n.note === app.scene.parts[0].note, 'strip: shows the note a part plays');
+    const r = el.getBoundingClientRect();
+    el.dispatchEvent(new MouseEvent('click', { clientX: r.left + SF.strip.x(n.t), clientY: r.top + SF.strip.y(n), bubbles: true }));
+    ok(editor.sel === n.id, 'strip: clicking a note picks the part that played it');
+    key('n');
+    ok(el.hidden && document.getElementById('build-dock').getBoundingClientRect().bottom > up, 'strip: N hides it, and the bar moves back down');
+    key('n');
+    document.querySelector('#m-motion [data-v=less]').click();
+    ok(SF.renderer.calm && document.body.classList.contains('calm'), 'motion: Reduced takes hold at once');
+    document.querySelector('#m-motion [data-v=full]').click();
+    ok(!SF.renderer.calm && document.querySelector('#m-motion [data-v=full]').getAttribute('aria-pressed') === 'true', 'motion: and Full puts it back');
+  } catch (err) {
+    ok(false, `strip and motion test threw: ${err && err.stack ? err.stack : err}`);
+  }
+
   // A stored lever turns into arms, and Undo brings the stored one back
   try {
     app.load(PRESETS.summer(), { balls: 0, warm: 0 }); app.rebuild();

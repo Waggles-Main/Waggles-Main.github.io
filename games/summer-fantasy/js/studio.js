@@ -73,6 +73,12 @@ function dark(hex) {
   const n = parseInt(m[1], 16);
   return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) < 120;
 }
+// a colour, darkened toward black by k (0 to 1)
+function shade(hex, k) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return hex;
+  const n = parseInt(m[1], 16), f = c => Math.round(c * (1 - k));
+  return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
+}
 function rgba(hex, a) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return hex;
   const n = parseInt(m[1], 16);
@@ -103,6 +109,8 @@ export class StudioRenderer {
     this.ripples = []; this.floaters = [];
     this.glows = []; this.sparks = []; this.lastBurst = {};
     this.trails = new WeakMap();
+    this.calm = false;          // reduced motion: nothing flies, shakes or grows
+    this.balls = new Map();     // a shaded fill for each ball colour
     this.setWorld(world, layout);
   }
 
@@ -117,6 +125,7 @@ export class StudioRenderer {
     this.harpAmp = this.harpAmp || {};
     this.prongAmp = {};
     for (const f of layout.funnels) this.prongAmp[f.id] = new Float32Array(f.prongs || 0);
+    this.stillDue = true;
     this.prepare();
   }
 
@@ -216,7 +225,7 @@ export class StudioRenderer {
       if (this.glows.length < 60) this.glows.push(c ? { x: c[0], y: c[1], r: c[2] + 18 * k, color, t: 0, life: 0.55 + 0.35 * k }
         : { x, y, r: 26 + 22 * k, color, t: 0, life: 0.45 + 0.3 * k });
     }
-    if (f.burst && f.burst !== 'none') this.burst(f.burst, x, y, color, k);
+    if (f.burst && f.burst !== 'none' && !this.calm) this.burst(f.burst, x, y, color, k);
   }
 
   burst(kind, x, y, color, k) {
@@ -294,7 +303,12 @@ export class StudioRenderer {
 
   // ---------------------------------------------------------------- events
 
-  ripple(x, y, r, color, life = 0.7) { if (this.ripples.length < 40) this.ripples.push({ x, y, r, color, t: 0, life }); }
+  // v is how loud the hit was, 0 to 1: a louder one is wider and stronger
+  ripple(x, y, r, color, life = 0.7, v = 0.6) { if (this.ripples.length < 40) this.ripples.push({ x, y, r: r * (0.6 + 0.8 * v), grow: 14 + 22 * v, a: 0.18 + 0.62 * v, color, t: 0, life }); }
+  // set something moving, unless it is already moving more
+  jolt(key, k) { if (k > (this.shake[key] || 0)) this.shake[key] = Math.min(1, k); }
+  // the colour a part's notes are drawn in
+  hue(e, pid) { return this.tint(pid, GLOW_COL[e.type === 'harp' || e.what === 'harp' ? 'harp' : e.mat || e.what || (e.rotor && e.rotor.def.sound && e.rotor.def.sound.kind)] || ACCENT); }
   floater(x, y, text, color = INK) { if (text && !/NaN|undefined/.test(text) && this.floaters.length < 30) this.floaters.push({ x, y, text, color, t: 0 }); }
 
   event(e, pid) {
@@ -307,16 +321,29 @@ export class StudioRenderer {
         const x = e.x ?? e.x2 ?? (e.rotor && e.rotor.px), y = e.y ?? e.y2 ?? (e.rotor && e.rotor.py);
         if (e.type === 'limit' && e.struck) return;
         if (['hit', 'tap', 'limit', 'land', 'kick', 'spawn', 'portal', 'catch'].includes(e.type) && x != null) {
-          const label = PITCHED.has(V.name) ? noteName(V.note ?? 72) : VOICE_NAME[V.name];
+          const own = V.multi ? (e.what === 'harp' ? harpNote(e.i) : e.note) : null;
+          const label = PITCHED.has(V.name) ? noteName(own ?? V.note ?? 72) : VOICE_NAME[V.name];
           const now = performance.now(), key = 'vf:' + pid;
           if (now - (this.lastBurst[key] || 0) > 90) { this.lastBurst[key] = now; this.floater(x, y - 26, label, (this.fxs[pid] && this.fxs[pid].color) || '#4b5563'); }
           e = { ...e, note: null, voiced: true };
-          if (e.type === 'tap') return;
         }
       }
     }
     const s = Math.min(1, (e.speed || 300) / 900);
     const P = this.P;
+    // whatever sounds, moves: bodies shudder, wires and coils quiver, a drop squeezes
+    if (e.type === 'limit') this.jolt('body:' + e.rotor.id, e.speed / 4);
+    else if (e.type === 'hit' && this.world.rotorById[e.id]) this.jolt('body:' + e.id, s * 0.8);
+    else if (e.type === 'flip') this.jolt('body:' + e.id, 0.3);
+    else if (e.type === 'click') this.jolt('body:' + e.id, 0.12);
+    else if (e.type === 'land') this.jolt('rail:' + e.rail, s);
+    else if (e.type === 'exit' && e.helix) this.jolt('coil:' + e.helix, 0.5);
+    else if (e.type === 'spawn') this.jolt('drop:' + e.id, 1);
+    else if (e.type === 'pickup') this.jolt('lift', 1);
+    else if (e.type === 'catch') {
+      const a = this.prongAmp[e.funnel]; if (a) for (let i = 0; i < a.length; i++) a[i] = Math.max(a[i], 1.2);
+      const f = this.layout.funnels.find(q => q.id === e.funnel); if (f && f.helix) this.jolt('coil:' + f.helix, 0.5);
+    } else if (e.type === 'tap' && e.what === 'voice') for (const k of ['body:', 'rail:', 'coil:', 'drop:']) this.jolt(k + e.id, 0.9);
     if (e.type === 'limit') {
       const r = e.rotor, snd = r.def.sound;
       if (!snd || (snd.side && snd.side !== e.side)) return;
@@ -324,18 +351,18 @@ export class StudioRenderer {
       if (snd.kind === 'bell' && r.def.bell) {
         const [x, y] = r.def.bell.c;
         this.shake[r.id] = Math.max(this.shake[r.id] || 0, k);
-        this.ripple(x, y, r.def.bell.r, P.bellRim); if (!e.voiced) this.floater(x, y - r.def.bell.r - 10, noteName(snd.note));
+        this.ripple(x, y, r.def.bell.r, P.bellRim, 0.7, k); if (!e.voiced) this.floater(x, y - r.def.bell.r - 10, noteName(snd.note));
       } else if (snd.kind === 'wood' && snd.at) {
-        this.ripple(snd.at[0], snd.at[1], 16, P.wood, 0.45);
+        this.ripple(snd.at[0], snd.at[1], 16, P.wood, 0.45, k);
       } else if (snd.kind === 'chime' && r.def.chime) {
         const c = r.def.chime;
         this.shake[r.id] = Math.max(this.shake[r.id] || 0, k);
-        this.ripple((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2, 30, P.brass); if (!e.voiced) this.floater((c.x0 + c.x1) / 2, c.y0 - 16, noteName(snd.note));
+        this.ripple((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2, 30, P.brass, 0.7, k); if (!e.voiced) this.floater((c.x0 + c.x1) / 2, c.y0 - 16, noteName(snd.note));
       }
     } else if (e.type === 'harp') {
       for (const h of this.harps) if (h.rods[e.i] === e.x) {
         const a = this.harpAmp[h.r.id]; a[e.i] = Math.max(a[e.i], 1.2 + 3 * s);
-        this.floater(e.x, h.tops[e.i] - 12, noteName(harpNote(e.i)), P.teal);
+        this.ripple(e.x, e.y, 12, P.teal, 0.45, s); if (!e.voiced) this.floater(e.x, h.tops[e.i] - 12, noteName(harpNote(e.i)), P.teal);
       }
     } else if (e.type === 'twang') {
       const a = this.prongAmp[e.funnel]; if (a && a.length) a[e.prong] = Math.max(a[e.prong], 1.5 + 5 * s);
@@ -349,26 +376,26 @@ export class StudioRenderer {
       if (e.mat === 'bell' || e.mat === 'chime') {
         const k = Math.min(1, s * 1.5);
         this.shake[e.id] = Math.max(this.shake[e.id] || 0, k);
-        this.ripple(e.x, e.y, 26, e.mat === 'bell' ? P.bellRim : P.brass, 0.6); this.floater(e.x, e.y - 24, nn(e.note));
+        this.ripple(e.x, e.y, 26, e.mat === 'bell' ? P.bellRim : P.brass, 0.6, k); this.floater(e.x, e.y - 24, nn(e.note));
       }
-      if (e.mat === 'wood') { const key = 'wood:' + e.id; this.shake[key] = Math.max(this.shake[key] || 0, s); this.ripple(e.x, e.y, 18, P.wood, 0.5); }
+      if (e.mat === 'wood') { const key = 'wood:' + e.id; this.shake[key] = Math.max(this.shake[key] || 0, s); this.ripple(e.x, e.y, 18, P.wood, 0.5, s); }
       if (e.mat === 'drum') {
         this.shake[e.id] = Math.max(this.shake[e.id] || 0, Math.min(1, s * 1.4));
-        this.ripple(e.x, e.y, 30, P.orange, 0.55);
+        this.ripple(e.x, e.y, 30, P.orange, 0.55, Math.min(1, s * 1.4));
         if (e.snd && e.snd.hz && !e.voiced) this.floater(e.x, e.y - 30, hzName(e.snd.hz), P.orange);
       }
-      if (e.mat === 'key') { const key = 'key:' + e.id + ':' + (e.snd ? e.snd.i : 0); this.shake[key] = Math.max(this.shake[key] || 0, Math.min(1, s * 1.4)); this.ripple(e.x, e.y, 20, P.brass, 0.5); this.floater(e.x, e.y - 26, nn(e.note), '#4b5563'); }
-      if (e.mat === 'horn') { this.shake['horn:' + e.id] = Math.max(this.shake['horn:' + e.id] || 0, Math.min(1, s * 1.6)); if (e.note != null) this.floater(e.x, e.y - 30, nn(e.note), '#8a6d12'); }
-      if (e.mat === 'gong') { this.shake[e.id] = Math.max(this.shake[e.id] || 0, Math.min(1, s * 1.5)); this.ripple(e.x, e.y, 46, P.brass, 1.1); }
-      if (e.mat === 'rim') this.ripple(e.x, e.y, 14, INK, 0.35);
-      if (e.mat === 'bumper') { this.shake['kick:' + e.id] = Math.max(this.shake['kick:' + e.id] || 0, s); this.ripple(e.x, e.y, 22, P.teal, 0.5); if (e.note != null) this.floater(e.x, e.y - 30, nn(e.note), P.teal); }
-      if (e.mat === 'band') { this.shake['kick:' + e.id] = Math.max(this.shake['kick:' + e.id] || 0, s * 0.6); this.ripple(e.x, e.y, 20, '#c2410c', 0.45); }
-      if (e.mat === 'cymbal') { this.shake[e.id] = Math.max(this.shake[e.id] || 0, Math.min(1, s * 1.5)); this.ripple(e.x, e.y, 40, P.brass, 0.9); if (!e.voiced) this.floater(e.x, e.y - 26, (e.snd && e.snd.kind) || 'crash', '#8a6d12'); }
+      if (e.mat === 'key') { const key = 'key:' + e.id + ':' + (e.snd ? e.snd.i : 0); this.shake[key] = Math.max(this.shake[key] || 0, Math.min(1, s * 1.4)); this.ripple(e.x, e.y, 20, P.brass, 0.5, Math.min(1, s * 1.4)); this.floater(e.x, e.y - 26, nn(e.note), '#4b5563'); }
+      if (e.mat === 'horn') { this.shake['horn:' + e.id] = Math.max(this.shake['horn:' + e.id] || 0, Math.min(1, s * 1.6)); this.ripple(e.x, e.y, 24, P.brass, 0.5, s); if (e.note != null) this.floater(e.x, e.y - 30, nn(e.note), '#8a6d12'); }
+      if (e.mat === 'gong') { this.shake[e.id] = Math.max(this.shake[e.id] || 0, Math.min(1, s * 1.5)); this.ripple(e.x, e.y, 46, P.brass, 1.1, Math.min(1, s * 1.5)); }
+      if (e.mat === 'rim') this.ripple(e.x, e.y, 14, INK, 0.35, s * 0.6);
+      if (e.mat === 'bumper') { this.shake['kick:' + e.id] = Math.max(this.shake['kick:' + e.id] || 0, s); this.ripple(e.x, e.y, 22, P.teal, 0.5, s); if (e.note != null) this.floater(e.x, e.y - 30, nn(e.note), P.teal); }
+      if (e.mat === 'band') { this.shake['kick:' + e.id] = Math.max(this.shake['kick:' + e.id] || 0, s * 0.6); this.ripple(e.x, e.y, 20, '#c2410c', 0.45, s); }
+      if (e.mat === 'cymbal') { this.shake[e.id] = Math.max(this.shake[e.id] || 0, Math.min(1, s * 1.5)); this.ripple(e.x, e.y, 40, P.brass, 0.9, Math.min(1, s * 1.5)); if (!e.voiced) this.floater(e.x, e.y - 26, (e.snd && e.snd.kind) || 'crash', '#8a6d12'); }
       if (e.mat === 'string') {
         this.shake['str:' + e.id] = Math.max(this.shake['str:' + e.id] || 0, Math.min(1, s * 1.3));
-        this.ripple(e.x, e.y, 22, '#8a93a1', 0.6); if (e.note != null) this.floater(e.x, e.y - 26, nn(e.note), '#4b5563');
+        this.ripple(e.x, e.y, 22, '#8a93a1', 0.6, Math.min(1, s * 1.3)); if (e.note != null) this.floater(e.x, e.y - 26, nn(e.note), '#4b5563');
       }
-      if (e.mat === 'pad') { const p = this.padAt(e.x, e.y); if (p) this.shake['pad:' + p.id] = Math.max(this.shake['pad:' + p.id] || 0, s); this.ripple(e.x, e.y, 20, P.pad, 0.5); }
+      if (e.mat === 'pad') { const p = this.padAt(e.x, e.y); if (p) this.shake['pad:' + p.id] = Math.max(this.shake['pad:' + p.id] || 0, s); this.ripple(e.x, e.y, 20, P.pad, 0.5, s); }
     } else if (e.type === 'kick') {
       this.shake['kick:' + e.id] = 1;
       this.ripple(e.x, e.y, 34, ACCENT, 0.45);
@@ -380,7 +407,7 @@ export class StudioRenderer {
         this.ripple(e.x, e.y, 34, e.what === 'bell' ? P.bellRim : P.brass); this.floater(e.x, e.y - 40, nn(e.note));
       } else if (e.what === 'harp') {
         const a = this.harpAmp[e.id]; if (a) a[e.i] = 4;
-        this.floater(e.x, e.y - 20, noteName(harpNote(e.i)), P.teal);
+        if (!e.voiced) this.floater(e.x, e.y - 20, noteName(harpNote(e.i)), P.teal);
       } else if (e.what === 'wood') { this.shake['wood:' + e.id] = 1; this.ripple(e.x, e.y, 26, P.wood); }
       else if (e.what === 'bumper' || e.what === 'band') this.event({ type: 'hit', mat: e.what, id: e.id, x: e.x, y: e.y, speed: 900, note: e.note });
       else if (e.what === 'drum' || e.what === 'cymbal' || e.what === 'string' || e.what === 'key' || e.what === 'horn' || e.what === 'gong') this.event({ type: 'hit', mat: e.what, id: e.id, x: e.x, y: e.y, speed: 900, note: e.note, snd: e.snd });
@@ -439,12 +466,15 @@ export class StudioRenderer {
     this.decay(dt);
     this.drawFrame(ctx);
     this.drawDecos(ctx, t);
+    this.drawShadows(ctx, view, t);
     this.drawGlows(ctx, dt);
     for (const w of this.wires) {
       const c = this.tint(w.r.id, null);
+      w.wob = (this.shake['rail:' + w.r.id] || 0) * 1.7 * Math.sin(t * 115);
+      ctx.translate(0, w.wob);
       ctx.globalAlpha = c ? 0.55 : 1;
       ctx.strokeStyle = c || (w.r.def.color === 'teal' ? this.P.teal : this.P.wireBack); ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke(w.back);
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = 1; ctx.translate(0, -w.wob);
     }
     this.drawHarps(ctx, t);
     this.drawCoils(ctx, false);
@@ -457,7 +487,7 @@ export class StudioRenderer {
     this.drawPosts(ctx);
     this.drawDrops(ctx);
     this.drawBalls(ctx, view, opts, dt);
-    for (const w of this.wires) { ctx.strokeStyle = this.tint(w.r.id, w.r.def.color === 'teal' ? this.P.teal : this.P.wire); ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.stroke(w.front); }
+    for (const w of this.wires) { ctx.strokeStyle = this.tint(w.r.id, w.r.def.color === 'teal' ? this.P.teal : this.P.wire); ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.translate(0, w.wob); ctx.stroke(w.front); ctx.translate(0, -w.wob); }
     this.drawEnds(ctx, opts.build);
     this.drawCoils(ctx, true);
     this.drawProngs(ctx, t, true);
@@ -470,6 +500,11 @@ export class StudioRenderer {
   }
 
   decay(dt) {
+    if (this.calm) {
+      this.shake = {};
+      for (const o of [this.harpAmp, this.prongAmp]) for (const id in o) o[id].fill(0);
+      return;
+    }
     const k = Math.exp(-dt * 3.2);
     for (const key in this.shake) this.shake[key] *= k;
     const kh = Math.exp(-dt * 2.2);
@@ -614,6 +649,100 @@ export class StudioRenderer {
     if (d.liftGuide) { poly(ctx, d.liftGuide); ctx.strokeStyle = this.P.wire; ctx.lineWidth = 2.6; ctx.stroke(); }
   }
 
+  // ---------------------------------------------------------------- shadows
+
+  // Everything stands off the board, lit from the top left. A part's shadow is
+  // its own drawing, filled in and drawn small: stretched back up it is soft
+  // without a slow blur. What stays put is cast once, and again when the
+  // machine changes; what moves is cast every frame.
+  cast(c, w, h, a, dx, dy, paint) {
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const g = c.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.clearRect(0, 0, w, h);
+    g.setTransform(a, 0, 0, a, dx, dy);
+    paint(g);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-in'; g.fillStyle = INK; g.fillRect(0, 0, w, h);
+  }
+
+  // the box round everything that stays put
+  stillBox() {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const add = (x, y, r = 0) => { if (!(isFinite(x) && isFinite(y))) return; x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r); x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r); };
+    const D = this.layout.deco;
+    for (const { r } of this.wires) for (let i = 0; i < r.n; i += 4) add(r.x[i], r.y[i], 20);
+    for (const { h } of this.coils) { add(h.cx, h.top, h.coilR + 12); add(h.cx + (h.lean || 0), h.bottom, h.coilR + 12); }
+    for (const p of this.prongs) for (const q of p.list) add(q.tx, q.ty, 8);
+    for (const h of this.harps) { add(h.rods[0], Math.min(...h.tops), 10); add(h.rods[h.rods.length - 1], h.bottom, 14); }
+    for (const list of [D.bells, D.bumpers, D.gongs]) for (const g of list || []) add(g.c[0], g.c[1], g.r + 30);
+    for (const g of D.chimes) { add(g.x0, g.y0, 28); add(g.x1, g.y1, 6); }
+    for (const g of D.drums || []) for (const q of [g.L, g.Rt, g.BR, g.BL]) add(q[0], q[1], 6);
+    for (const list of [D.strings, D.bands]) for (const g of list || []) { add(...g.a, 8); add(...g.b, 8); }
+    for (const g of D.horns || []) { add(...g.bulb, 24 * g.size); add(...g.mouth, 34 * g.size); }
+    for (const g of D.keys || []) for (const k of g.keys) { add(...k.a, 42); add(...k.b, 42); }
+    for (const g of D.woods) for (const q of g.pts) add(q[0], q[1], 4);
+    for (const g of D.pads) add(g.cx, g.top, g.w / 2 + (g.h || 26));
+    for (const g of D.plates) { const m = Math.hypot(g.x1 - g.x0, g.y1 - g.y0) / 2; add((g.x0 + g.x1) / 2, (g.y0 + g.y1) / 2, m); }
+    for (const s of this.world.spawns) add(s.x, s.y - 30, 34);
+    return x0 < x1 ? [x0, y0, x1, y1] : null;
+  }
+
+  // the box round what moves, kept to what is on screen
+  moverBox(vx0, vy0, vx1, vy1) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const add = (x, y, r) => { x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r); x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r); };
+    for (const r of this.world.rotors) add(r.px, r.py, this.reach(r));
+    const L = this.world.lift; if (L) for (const [x, y] of [L.top, L.bottom]) add(x, y, L.R + 60);
+    x0 = Math.max(x0, vx0 - 20); y0 = Math.max(y0, vy0 - 20); x1 = Math.min(x1, vx1 + 20); y1 = Math.min(y1, vy1 + 20);
+    return x1 - x0 > 1 && y1 - y0 > 1 ? [x0, y0, x1, y1] : null;
+  }
+  // how far a body reaches from its pivot, whatever way it is turned
+  reach(r) {
+    if (r._reach) return r._reach;
+    const [px, py] = r.def.pivot; let m = 40;
+    const walk = v => {
+      if (!v || typeof v !== 'object') return;
+      if (Array.isArray(v) && typeof v[0] === 'number' && typeof v[1] === 'number') { const d = Math.hypot(v[0] - px, v[1] - py); if (d < 2000) m = Math.max(m, d); return; }
+      for (const k in v) walk(v[k]);
+    };
+    walk(r.def.vis); walk(r.def.bell && r.def.bell.c);
+    if (r.def.chime) { const c = r.def.chime; walk([c.x0, c.y0]); walk([c.x1, c.y1]); }
+    return (r._reach = m + 60);
+  }
+
+  drawShadows(ctx, view, t) {
+    const now = performance.now(), S = this.still || (this.still = { c: document.createElement('canvas'), m: document.createElement('canvas'), at: -1e9 });
+    if (this.stillDue && now - S.at > 60) {
+      S.at = now; this.stillDue = false; S.box = this.stillBox();
+      if (S.box) {
+        const [x0, y0, x1, y1] = S.box, a = Math.min(0.4, 1100 / Math.max(x1 - x0, y1 - y0));
+        this.cast(S.c, Math.ceil((x1 - x0) * a), Math.ceil((y1 - y0) * a), a, -x0 * a, -y0 * a, g => {
+          g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = 3; g.strokeStyle = INK;
+          for (const w of this.wires) { g.stroke(w.back); g.stroke(w.front); }
+          this.drawHarps(g, 0); this.drawCoils(g, false); this.drawCoils(g, true); this.drawProngs(g, 0, false); this.drawProngs(g, 0, true);
+          this.drawSolids(g); this.drawInstruments(g, 0); this.drawDrops(g);
+        });
+        S.a = a;
+      }
+    }
+    ctx.imageSmoothingEnabled = true; ctx.globalAlpha = 0.17;
+    if (S.box) ctx.drawImage(S.c, S.box[0] + 5, S.box[1] + 8, S.c.width / S.a, S.c.height / S.a);
+    // what moves: every other frame is plenty for a soft shadow, and only where
+    // there is something to cast one
+    if (this.world.rotors.length || this.world.lift) {
+      const M = S.mv || (S.mv = { n: 0 });
+      if (M.n++ % 2 === 0 || M.layout !== this.layout || M.s !== view.s) {
+        const { s, cx, cy, W, H } = view, q = Math.min(1, 0.3 * s), hw = W / 2 / s, hh = H / 2 / s;
+        const box = this.moverBox(cx - hw, cy - hh, cx + hw, cy + hh);
+        M.layout = this.layout; M.s = view.s; M.box = box; M.q = q;
+        if (box) this.cast(S.m, Math.ceil((box[2] - box[0]) * q), Math.ceil((box[3] - box[1]) * q), q, -box[0] * q, -box[1] * q, g => { this.drawRotors(g, t); this.drawLift(g); });
+      }
+      if (M.box) ctx.drawImage(S.m, M.box[0] + 6, M.box[1] + 10, S.m.width / M.q, S.m.height / M.q);
+    }
+    ctx.globalAlpha = 0.15; ctx.fillStyle = INK; ctx.beginPath();
+    for (const b of this.world.balls) if (b.state !== 'wait') { ctx.moveTo(b.x + 6 + b.r, b.y + 10); ctx.arc(b.x + 6, b.y + 10, b.r, 0, TAU); }
+    ctx.fill(); ctx.globalAlpha = 1;
+  }
+
   // ---------------------------------------------------------------- track bits
 
   drawPosts(ctx) {
@@ -662,6 +791,8 @@ export class StudioRenderer {
     const P = this.P;
     for (const { h, runs, mouth } of this.coils) {
       const c = this.tint(h.id, h.color === 'teal' ? P.teal : h.color === 'whisk' ? P.orange : P.wire);
+      const wob = (this.shake['coil:' + h.id] || 0) * 1.8 * Math.sin((this.world.time || 0) * 90);
+      ctx.translate(wob, 0);
       for (const run of runs) {
         if (run.front !== front || run.pts.length < 2) continue;
         poly(ctx, run.pts);
@@ -672,6 +803,7 @@ export class StudioRenderer {
         ctx.beginPath(); ctx.ellipse(h.cx, h.top, h.coilR + 8, (h.coilR + 8) * 0.32, 0, 0, TAU);
         bar(ctx, 2.6, c, 1.2);
       }
+      ctx.translate(-wob, 0);
     }
   }
 
@@ -801,7 +933,8 @@ export class StudioRenderer {
 
   drawRotors(ctx, t) {
     for (const r of this.world.rotors) {
-      this.drawRotor(ctx, r, t);
+      const wob = (this.shake['body:' + r.id] || 0) * 2 * Math.sin(t * 100);
+      ctx.translate(0, wob); this.drawRotor(ctx, r, t); ctx.translate(0, -wob);
       if (r.parent) this.drawJoint(ctx, r);
       // instruments mounted on it turn with it
       const m = r.def.vis && r.def.vis.mounted;
@@ -1190,7 +1323,7 @@ export class StudioRenderer {
     }
     const ang = L.offset / R;
     for (const [x, y] of [L.top, L.bottom]) {
-      ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.scale(1 + 0.07 * (this.shake.lift || 0), 1 + 0.07 * (this.shake.lift || 0));
       ctx.beginPath();
       const teeth = 12, ro = R + 3, ri = R - 2;
       for (let k = 0; k < teeth * 2; k++) { const a = (k / (teeth * 2)) * TAU, rr = k % 2 ? ri : ro; ctx.lineTo(rr * Math.cos(a), rr * Math.sin(a)); }
@@ -1207,7 +1340,9 @@ export class StudioRenderer {
     for (const sp of this.world.spawns) {
       let n = 0;
       for (const b of this.world.balls) if (b.state === 'wait' && b.spawn === sp.id) n++;
-      const x = sp.x, top = sp.y - BALL_R - 40, mouth = sp.y - BALL_R - 4;
+      const x = sp.x, top = sp.y - BALL_R - 40, mouth = sp.y - BALL_R - 4, k = this.shake['drop:' + sp.id] || 0;
+      // it squeezes as it lets one go
+      ctx.save(); ctx.translate(x, mouth); ctx.scale(1 - 0.09 * k, 1 + 0.07 * k); ctx.translate(-x, -mouth);
       ctx.beginPath();
       ctx.moveTo(x - 24, top); ctx.lineTo(x + 24, top); ctx.lineTo(x + BALL_R + 3, mouth - 8); ctx.lineTo(x + BALL_R + 3, mouth);
       ctx.lineTo(x - BALL_R - 3, mouth); ctx.lineTo(x - BALL_R - 3, mouth - 8); ctx.closePath();
@@ -1215,6 +1350,7 @@ export class StudioRenderer {
       ctx.beginPath(); ctx.moveTo(x - 20, top + 6); ctx.lineTo(x + 20, top + 6);
       ctx.strokeStyle = ACCENT; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.stroke();
       label(ctx, String(n), x, top + 17, 11, n ? INK : '#9ca3af');
+      ctx.restore();
     }
   }
 
@@ -1227,7 +1363,7 @@ export class StudioRenderer {
     const KEEP = { short: 16, long: 64, glow: 40, off: 0 };
     for (const b of this.world.balls) {
       if (b.state === 'wait') { this.trails.delete(b); continue; }
-      const f = fxOf(b), kind = (f && f.trail) || 'short', keep = KEEP[kind] ?? 16;
+      const f = fxOf(b), own = (f && f.trail) || 'short', kind = this.calm && own !== 'off' ? 'short' : own, keep = KEEP[kind] ?? 16;
       let tr = this.trails.get(b);
       if (!tr) { tr = []; this.trails.set(b, tr); }
       // a ball sent back to the start jumps: start its trail again there
@@ -1267,8 +1403,10 @@ export class StudioRenderer {
         g.addColorStop(0, rgba(col(b), 0.45)); g.addColorStop(1, rgba(col(b), 0));
         ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, r * 2.6, 0, TAU); ctx.fill();
       }
-      dot(ctx, b.x, b.y, r, col(b), INK, 1.5);
-      dot(ctx, b.x - r * 0.32, b.y - r * 0.34, r * 0.28, 'rgba(255,255,255,0.75)', null);
+      ctx.translate(b.x, b.y);
+      dot(ctx, 0, 0, r, this.ballFill(ctx, col(b)), INK, 1.5);
+      dot(ctx, -r * 0.34, -r * 0.4, r * 0.2, 'rgba(255,255,255,0.85)', null);
+      ctx.translate(-b.x, -b.y);
     }
     if (opts.mark) for (const b of opts.mark) {
       ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 6, 0, TAU);
@@ -1276,18 +1414,31 @@ export class StudioRenderer {
     }
   }
 
+  // a ball lit from the top left: bright there, in its own shade at the far side
+  ballFill(ctx, c) {
+    let g = this.balls.get(c);
+    if (!g) {
+      const r = BALL_R;
+      g = ctx.createRadialGradient(-r * 0.38, -r * 0.45, r * 0.1, -r * 0.1, -r * 0.12, r * 1.12);
+      g.addColorStop(0, lighten(c, 0.62)); g.addColorStop(0.42, c); g.addColorStop(1, shade(c, 0.4));
+      if (this.balls.size > 60) this.balls.clear();
+      this.balls.set(c, g);
+    }
+    return g;
+  }
+
   drawEffects(ctx, dt) {
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const p = this.ripples[i]; p.t += dt || 1 / 60;
       const k = p.t / p.life; if (k >= 1) { this.ripples.splice(i, 1); continue; }
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 26 * Math.sqrt(k), 0, TAU);
-      ctx.strokeStyle = p.color; ctx.globalAlpha = 0.55 * (1 - k); ctx.lineWidth = 2.5; ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r + p.grow * (this.calm ? 0.3 : Math.sqrt(k)), 0, TAU);
+      ctx.strokeStyle = p.color; ctx.globalAlpha = p.a * (1 - k); ctx.lineWidth = 2.5; ctx.stroke(); ctx.globalAlpha = 1;
     }
     for (let i = this.floaters.length - 1; i >= 0; i--) {
       const f = this.floaters[i]; f.t += dt || 1 / 60;
       if (f.t > 1.1) { this.floaters.splice(i, 1); continue; }
       ctx.globalAlpha = Math.min(1, 2.2 * (1.1 - f.t));
-      label(ctx, f.text, f.x, f.y - f.t * 26, 13, f.color);
+      label(ctx, f.text, f.x, f.y - (this.calm ? 8 : f.t * 26), 13, f.color);
       ctx.globalAlpha = 1;
     }
   }

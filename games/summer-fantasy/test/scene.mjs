@@ -23,6 +23,9 @@ import {
 } from '../js/scene.js';
 import { Ghost, ON_BEAT } from '../js/ghost.js';
 import { stamped } from './stamp.mjs';
+import { StudioRenderer } from '../js/studio.js';
+import { MusicStrip, heard } from '../js/strip.js';
+import { machine as benchMachine } from './bench.mjs';
 import { Sound } from '../js/audio.js';
 import { beatLines, soundRef } from '../js/beat.js';
 import {
@@ -1393,7 +1396,57 @@ for (const [name, make] of [
   ok(before.every((q, i) => { const r = after[after.length - 1 - i]; return q.note === r.note && Math.abs(q.a[0] + r.b[0] - 800) < 0.2 && Math.abs(q.a[1] - r.b[1]) < 0.2; }), 'flipped, a row of keys is its mirror image, notes and all');
 }
 
-// ---- 48. a visit just after an update never mixes old and new scripts
+// ---- 48. whatever sounds, moves; and the music strip shows what was heard
+{
+  globalThis.Path2D ||= class { moveTo() {} lineTo() {} };
+  const voiceFree = t => ['frame', 'ball', 'portal', 'track', 'curve', 'drop', 'lift'].includes(t);
+  const still = [], silent = [], shown = [];
+  for (const type of CATALOG) {
+    if (voiceFree(type) || TYPES[type].cat === 'Decorations') continue;
+    const s = PRESETS.blank(); const made = [].concat(newKit(s, type, 500, 600)).filter(Boolean), ids = new Set(made.map(p => p.id));
+    for (const x of [380, 440, 500, 560, 620]) { const d = newPart(s, 'drop', x, 200); d.every = 0.9; }
+    const l = compile(s), w = new World(l, { seed: 5 }); w.populate(14);
+    const R = new StudioRenderer(w, l); let events = 0, moved = 0, dots = 0;
+    for (let k = 0; k < 10 / DT; k++) {
+      w.step(DT);
+      for (const e of w.events) {
+        const id = eventPart(e, l.owner); if (!ids.has(id)) continue;
+        events++; R.shake = {}; for (const o of [R.harpAmp, R.prongAmp]) for (const q in o) o[q].fill(0);
+        R.event(e, id);
+        if (Object.values(R.shake).some(v => v > 0) || [R.harpAmp, R.prongAmp].some(o => Object.values(o).some(a => a.some(v => v > 0)))) moved++;
+        const n = heard(e, l.voices[id]); if (n && n.vel > 0) dots++;
+      }
+      w.events.length = 0;
+    }
+    if (events && moved < events * 0.5) still.push(`${type} ${moved}/${events}`);
+    if (!events) silent.push(type);
+    if (['bell', 'chime', 'string', 'keys', 'horn', 'pad', 'harp', 'band'].includes(type) && !dots) shown.push(type);
+  }
+  ok(!still.length, `every part moves when it is hit ${still}`);
+  ok(silent.length <= 2, `and nearly every part was hit in the test ${silent}`);
+  ok(!shown.length, `every instrument's notes reach the music strip ${shown}`);
+
+  const calmS = PRESETS.blank(); newPart(calmS, 'bell', 300, 300).fx = { glow: true, burst: 'sparks' };
+  const cl = compile(calmS), cr = new StudioRenderer(new World(cl, { seed: 1 }), cl); cr.calm = true;
+  const bang = () => cr.event({ type: 'hit', mat: 'bell', id: cl.deco.bells[0].id, x: 300, y: 300, speed: 900, note: 72 }, cl.deco.bells[0].id);
+  bang(); cr.decay(0.016);
+  ok(!cr.sparks.length && !Object.values(cr.shake).some(v => v > 0) && cr.ripples.length === 1, 'reduced motion: no particles or shaking, but a ripple still marks the hit');
+  cr.calm = false; cr.lastBurst = {}; bang();
+  const loud = cr.ripples.at(-1); cr.event({ type: 'hit', mat: 'bell', id: cl.deco.bells[0].id, x: 300, y: 300, speed: 120, note: 72 }, cl.deco.bells[0].id);
+  ok(cr.sparks.length > 0 && loud.r > cr.ripples.at(-1).r && loud.a > cr.ripples.at(-1).a, 'full motion: sparks, and a louder hit makes a wider, stronger ripple');
+
+  const st = new MusicStrip({}); st.t = 10;
+  st.push({ note: 60, vel: 1 }, 'A', '#fff'); st.push({ note: 60, vel: 1 }, 'A', '#fff', -0.01); st.push({ note: null, vel: 0.5 }, 'B', '#fff', 1);
+  ok(st.notes.length === 2 && st.notes[1].t === 9, 'the strip keeps one dot per note, at the moment it sounded');
+  ok(heard({ type: 'hit', mat: 'wood', speed: 700 }, { name: 'marimba', note: 64 }).note === 64 && heard({ type: 'hit', mat: 'bell', speed: 400, note: 70 }, { name: 'silent' }) === null && heard({ type: 'land', speed: 500 }, null) === null, 'it shows the note a part really plays, and leaves out what is silent');
+  // every event a frame hands over says when it happened
+  const w2 = new World(cl, { seed: 1 }); const b = w2.addBall(300, 200, 'free'); b.vx = b.vy = 0; let stamped2 = 0, all2 = 0;
+  for (let k = 0; k < 120; k++) { w2.advance(1 / 60); for (const e of w2.events) { all2++; if (e.t <= w2.time && e.t > w2.time - 0.06) stamped2++; } w2.events.length = 0; }
+  ok(all2 > 0 && stamped2 === all2, 'every event carries its own time');
+  ok(benchMachine().parts.length >= 150, 'the speed check builds its 150-part machine');
+}
+
+// ---- 49. a visit just after an update never mixes old and new scripts
 {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace(/\r\n/g, '\n');
   ok(stamped(html) === html, 'index.html carries the version of every script (if not: node test/stamp.mjs)');

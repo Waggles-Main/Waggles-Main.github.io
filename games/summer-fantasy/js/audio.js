@@ -80,6 +80,8 @@ export class Sound {
     this.onchange && this.onchange();
   }
   setPaused(p) { this.paused = p; }
+  // nobody is looking: stop the clock, and pick up again when they are
+  sleep(on) { if (!this.ctx) return; if (on) this.ctx.suspend(); else if (this.enabled) this.ctx.resume(); }
   setMix(mix) {
     this.mix = { ...FLAT, ...mix };
     if (!this.ctx) return;

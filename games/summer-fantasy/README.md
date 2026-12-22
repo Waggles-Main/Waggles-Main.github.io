@@ -23,6 +23,7 @@ image or sound files.
   js/beat.js        the beat grid: where a falling ball is on each beat
   js/ghost.js       runs one ball ahead of time and marks what it hits, and when
   js/tune.js        the Tune list: every part that sounds, in one place
+  js/strip.js       the music strip: each note as it plays, scrolling by
   js/storage.js     saved machines and share links
   js/main.js        boot, camera, input, modes, menu, library, walkthrough, files
   machines/         the example machines, as saved files
@@ -32,6 +33,7 @@ image or sound files.
   test/stress.mjs   10-minute headless stress test of the original
   test/throw.mjs    throws balls around at random, the way a player would
   test/ui.mjs       clicks, drags and edits every part in a real browser (?selftest)
+  test/bench.mjs    the speed check (?bench)
   test/make-ode.mjs builds the Ode to Joy example, block by block
   test/stamp.mjs    gives each script a version, so updates never mix (see below)
   test/follow.mjs   follow one ball along a route (debugging)
@@ -100,6 +102,9 @@ menu.
   dotted ghost ball runs the machine ahead of time: a green mark lands on the
   beat, an amber one shows how far off it is. With the grid on, a drop only
   lets balls go on its own beat.
+- **Music strip** (N). The last four seconds of notes along the bottom, high
+  notes at the top, unpitched hits in a lane at the foot. With the beat grid on
+  it shows the beats too. In Build, click a note to pick the part that played it.
 - **Mixer** (menu). Levels for everything, the reverb, and four families of
   sound, saved with the machine.
 
@@ -157,6 +162,7 @@ storage, so it never touches saved machines.
 | `?play`, `?build` | starts in that mode |
 | `?fps` | shows the frame rate |
 | `?selftest` | runs the browser checks |
+| `?bench`, `?bench=5` | runs about 150 parts and 40 balls with every effect on, for 20 seconds or as many as you say, and prints the frame rate |
 | `?ref=<image url>&alpha=0.5` | draws a reference image over the sculpture at photo scale (1737 x 1158) |
 
 Reference images live in `_ref/`, which is excluded from git and must never be

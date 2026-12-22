@@ -43,7 +43,13 @@
   .seg.small button{height:34px;padding:0 .7rem;font-size:12.5px}
 
   /* docks */
-  .dock{position:fixed;left:50%;transform:translateX(-50%);bottom:max(.6rem,env(safe-area-inset-bottom));
+  /* the music strip sits along the bottom, and everything else moves up for it */
+  body{--foot:max(.6rem,env(safe-area-inset-bottom))}
+  body.has-strip{--foot:calc(48px + .5rem + env(safe-area-inset-bottom))}
+  #strip{position:fixed;inset:auto 0 auto 0;bottom:env(safe-area-inset-bottom);width:100%;height:48px;background:rgba(255,255,255,.82);border-top:1px solid var(--rule);z-index:5}
+  #strip[hidden]{display:none}
+  body.calm *{transition-duration:.01ms!important;animation-duration:.01ms!important}
+  .dock{position:fixed;left:50%;transform:translateX(-50%);bottom:var(--foot);
     display:flex;align-items:center;gap:.15rem;padding:.3rem;border-radius:var(--r);max-width:calc(100vw - 1rem)}
   .dock button{height:44px;min-width:44px;padding:0 .6rem;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:.4rem;font-size:13px;font-weight:600}
   .dock button:hover:not(:disabled){background:#efeee9}
@@ -63,16 +69,16 @@
   #sound.off .i-on{display:none}
   #sound.off{color:var(--dim)}
 
-  #credit{position:fixed;right:max(.8rem,env(safe-area-inset-right));bottom:calc(max(.6rem,env(safe-area-inset-bottom)) + .7rem);
+  #credit{position:fixed;right:max(.8rem,env(safe-area-inset-right));bottom:calc(var(--foot) + .7rem);
     font-size:11px;color:#8f8c84;max-width:15rem;text-align:right;line-height:1.35;pointer-events:none}
   body[data-mode=build] #credit,#credit[hidden]{display:none}
 
-  #hint{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(max(.6rem,env(safe-area-inset-bottom)) + 4.4rem);
+  #hint{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--foot) + 4.4rem);
     padding:.6rem 1rem;border-radius:999px;font-size:13px;white-space:nowrap;transition:opacity .6s ease}
   #hint.gone{opacity:0;pointer-events:none}
 
   /* selection bar */
-  #selbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(max(.6rem,env(safe-area-inset-bottom)) + 4.3rem);
+  #selbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--foot) + 4.3rem);
     display:flex;align-items:center;gap:.1rem;padding:.25rem .25rem .25rem .8rem;border-radius:14px;max-width:calc(100vw - 1rem)}
   #sel-name{font-weight:700;font-size:13px;max-width:11rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:.3rem}
   #selbar button{height:40px;min-width:40px;padding:0 .55rem;border-radius:10px;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:.35rem}
@@ -287,6 +293,8 @@
 <body>
 <canvas id="c" aria-label="A running ball machine. In Play, tap a ball to follow it, drag one to throw it, tap a bell to ring it. In Build, drag parts to move them."></canvas>
 
+<canvas id="strip" role="img" aria-label="The notes played in the last four seconds" hidden></canvas>
+
 <header id="top" class="glass">
   <a class="icon" href="/games/" aria-label="Back to games" title="Games">
     <svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
@@ -472,12 +480,22 @@
       <div id="m-mix"></div>
       <div class="row" style="margin-top:.4rem"><button id="m-mix-reset" class="ghost">Reset the mix</button></div>
     </div>
+    <div class="msec">
+      <h3>Music strip</h3>
+      <div class="seg small" id="m-strip"><button data-v="on">Show</button><button data-v="off">Hide</button></div>
+      <p class="note">Every note as it plays, along the bottom. In Build, click one to pick the part that played it.</p>
+    </div>
+    <div class="msec">
+      <h3>Motion</h3>
+      <div class="seg small" id="m-motion"><button data-v="full">Full</button><button data-v="less">Reduced</button></div>
+      <p class="note">Reduced turns off particles, shaking and long trails. It starts out as your system is set.</p>
+    </div>
     <div class="msec keys">
       <h3>Keys</h3>
       <kbd>Space</kbd> pause (or hold + drag to pan) &middot; middle / right-drag pan &middot; <kbd>B</kbd> build &middot; <kbd>A</kbd> add a part (<kbd>/</kbd> search, <kbd>Enter</kbd> add, <kbd>Esc</kbd> clear) &middot; <kbd>Del</kbd> delete &middot;
       <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo &middot; <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>X</kbd>/<kbd>V</kbd> copy, cut, paste &middot; <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate &middot;
       <kbd>Q</kbd>/<kbd>E</kbd> turn 15&deg; (<kbd>Shift</kbd> 1&deg;) &middot; <kbd>F</kbd> flip &middot;
-      <kbd>G</kbd> grid &middot; hold <kbd>Alt</kbd> to pause alignment guides &middot; <kbd>O</kbd> physical bounds &middot; <kbd>U</kbd> tune &middot; arrows nudge &middot; <kbd>0</kbd> fit &middot; <kbd>R</kbd> reset &middot; <kbd>M</kbd> sound &middot;
+      <kbd>G</kbd> grid &middot; hold <kbd>Alt</kbd> to pause alignment guides &middot; <kbd>O</kbd> physical bounds &middot; <kbd>U</kbd> tune &middot; <kbd>N</kbd> music strip &middot; arrows nudge &middot; <kbd>0</kbd> fit &middot; <kbd>R</kbd> reset &middot; <kbd>M</kbd> sound &middot;
       <kbd>T</kbd> draw a track &middot; hold <kbd>Shift</kbd> to lock angles &middot;
       drag empty space to box select (<kbd>Shift</kbd>+drag to add, <kbd>Shift</kbd>+click to pick several) &amp; save to <b>My Components</b> &middot; <kbd>Ctrl</kbd>+<kbd>A</kbd> pick all<span id="help-phys" hidden> &middot; <kbd>P</kbd> real or tuned physics</span>
     </div>
@@ -526,8 +544,8 @@
 <div id="fps" hidden></div>
 
 <!-- versions: node test/stamp.mjs -->
-<script type="importmap">{"imports":{"./js/audio.js":"./js/audio.js?v=4bc1ebdb","./js/beat.js":"./js/beat.js?v=ba06ed52","./js/editor.js":"./js/editor.js?v=310260bf","./js/engine.js":"./js/engine.js?v=c7fb4f9a","./js/ghost.js":"./js/ghost.js?v=35ff75d5","./js/layout.js":"./js/layout.js?v=72ec0236","./js/music.js":"./js/music.js?v=551ec755","./js/scene.js":"./js/scene.js?v=038c9083","./js/storage.js":"./js/storage.js?v=22caa031","./js/studio.js":"./js/studio.js?v=cdf8a6b2","./js/tune.js":"./js/tune.js?v=6555b58f"}}</script>
-<script type="module" src="js/main.js?v=5014b296"></script>
+<script type="importmap">{"imports":{"./js/audio.js":"./js/audio.js?v=2f3ebfc7","./js/beat.js":"./js/beat.js?v=ba06ed52","./js/editor.js":"./js/editor.js?v=310260bf","./js/engine.js":"./js/engine.js?v=661cdd97","./js/ghost.js":"./js/ghost.js?v=35ff75d5","./js/layout.js":"./js/layout.js?v=72ec0236","./js/music.js":"./js/music.js?v=551ec755","./js/scene.js":"./js/scene.js?v=038c9083","./js/storage.js":"./js/storage.js?v=22caa031","./js/strip.js":"./js/strip.js?v=932faf46","./js/studio.js":"./js/studio.js?v=01ae5559","./js/tune.js":"./js/tune.js?v=6555b58f"}}</script>
+<script type="module" src="js/main.js?v=5bf8125f"></script>
 <!-- /versions -->
 </body>
 </html>

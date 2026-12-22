@@ -745,7 +745,13 @@ export class World {
   advance(frameDt, speed = 1) {
     this._acc = (this._acc || 0) + Math.min(frameDt, 0.05) * speed;
     let n = 0;
-    while (this._acc >= DT && n < 200) { this.step(DT); this._acc -= DT; n++; }
+    // each event keeps the moment it happened, not just the frame it is read in
+    const ev = this.events;
+    while (this._acc >= DT && n < 200) {
+      const k = ev.length;
+      this.step(DT); this._acc -= DT; n++;
+      for (let i = k; i < ev.length; i++) ev[i].t = this.time;
+    }
     return n;
   }
 
@@ -1010,7 +1016,7 @@ export class World {
       const hp = r.harp;
       if (b.y > hp.top && b.y < hp.bottom) for (let k = 0; k < hp.rods.length; k++) {
         if (Math.abs(b.x - hp.rods[k]) < 3 && b.lastHarp !== k) {
-          b.lastHarp = k; this.events.push({ type: 'harp', i: k, x: hp.rods[k], y: b.y, speed: sp * 0.6 });
+          b.lastHarp = k; this.events.push({ type: 'harp', id: r.id, i: k, x: hp.rods[k], y: b.y, speed: sp * 0.6 });
         }
       }
     }
