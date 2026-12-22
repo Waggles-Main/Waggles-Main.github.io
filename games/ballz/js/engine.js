@@ -24,6 +24,23 @@ const CAPTURE = 260;              // max normal speed (px/s) at which a falling 
 const WIRE_E = 0.32;              // restitution against a wire when it does not settle
 const BALL_E = 0.45;
 const MU = 0.3;
+
+// What a ball is made of. The engine was tuned round a steel ball, so steel is
+// 1 all the way down: m is its weight, e how much more it bounces, mu how much
+// it grips, roll how fast it runs out of speed on a track. The last three are
+// for the ear: how hard it rings what it hits, how high its own knock sounds,
+// and how loud it rolls. Air drag is the same for all of them, so a fall takes
+// the same time and a tune on the beat grid stays in time.
+export const BALLS = {
+  steel: { name: 'Steel', m: 1, e: 1, mu: 1, roll: 1, loud: 1, pitch: 1, hum: 1 },
+  glass: { name: 'Glass', m: 0.9, e: 1.05, mu: 0.7, roll: 1, loud: 0.95, pitch: 1.5, hum: 0.9 },
+  nylon: { name: 'Nylon', m: 0.35, e: 1.1, mu: 1.3, roll: 1.3, loud: 0.65, pitch: 0.55, hum: 0.5 },
+  rubber: { name: 'Rubber', m: 0.6, e: 1.6, mu: 2, roll: 2.5, loud: 0.45, pitch: 0.28, hum: 0.2 },
+};
+export const ballMat = name => (typeof name === 'string' && Object.hasOwn(BALLS, name) ? name : 'steel');
+export function setMat(b, name) { b.mat = ballMat(name); b.of = BALLS[b.mat]; b.m = b.of.m; }
+// how much of a hit comes back: springier balls get more, but never all of it
+const bounce = (b, e) => (b.of.e === 1 ? e : Math.max(e, Math.min(0.95, e * b.of.e)));
 const B_INV_I = 1 / (0.4 * BALL_R * BALL_R); // inverse inertia per unit mass
 
 // Real physics (layout.real). Summer Fantasy itself runs tuned: tracks catch
@@ -706,9 +723,18 @@ export class World {
       skipHelix: null, skipHelixT: 0, portalLock: null,
       hold: null, trail: 0, z: 0,
     };
+    setMat(b);
     this.balls.push(b);
     if (state) Object.assign(b, state);
     return b;
+  }
+
+  // a ball is made of whatever the thing that lets it go says: its own part if
+  // it was placed by hand, else the drop it comes from, else the lift
+  dress(b) {
+    if (b.home) { setMat(b, b.home.mat); return; }
+    const sp = b.spawn != null && this.spawns.find(s => s.id === b.spawn);
+    setMat(b, sp ? sp.mat : !this.spawns.length && this.layout.lift ? this.layout.lift.mat : undefined);
   }
 
   attach(b, rail, s, v) {
@@ -848,7 +874,7 @@ export class World {
       return;
     }
     let nv = v + ROLL * G * ty * dt;
-    const fr = (r.crr * Math.abs(fn) + DRAG * v * v) * dt;
+    const fr = (r.crr * b.of.roll * Math.abs(fn) + DRAG * v * v) * dt;
     if (nv > 0) nv = Math.max(0, nv - fr); else if (nv < 0) nv = Math.min(0, nv + fr);
     b.v = nv;
     b.s += nv * dt;
@@ -874,18 +900,18 @@ export class World {
       }
       // a ball arriving hard knocks the gate open a little
       const sp = Math.abs(b.v);
-      g.omega -= sp * end.arm * (end.kick ?? 0.6) / g.I;
-      if (sp > 30) this.events.push({ type: 'stop', x: b.x, y: b.y, speed: sp, mat: 'gate' });
+      g.omega -= b.m * sp * end.arm * (end.kick ?? 0.6) / g.I;
+      if (sp > 30) this.events.push({ type: 'stop', x: b.x, y: b.y, speed: sp, mat: 'gate', ball: b.mat });
       b.s = sEnd - dir * 0.01;
-      b.v = -b.v * (end.e ?? 0.15);
+      b.v = -b.v * bounce(b, end.e ?? 0.15);
       if (Math.abs(b.v) < 8) b.v = 0;
       return;
     }
     if (end.type === 'drop') {
       // the front wire stops short: the ball knocks against the end post and drops
       r.pos(sEnd, this._tmp);
-      const sp = Math.abs(b.v), v = -b.v * (end.e ?? 0.3);
-      if (sp > 30) this.events.push({ type: 'stop', x: this._tmp[0], y: this._tmp[1], speed: sp });
+      const sp = Math.abs(b.v), v = -b.v * bounce(b, end.e ?? 0.3);
+      if (sp > 30) this.events.push({ type: 'stop', x: this._tmp[0], y: this._tmp[1], speed: sp, ball: b.mat });
       this.detach(b, this._tmp[0], this._tmp[1], v * r.tx[i], v * r.ty[i]);
       this.route('drop:' + r.id, b);
       return;
@@ -893,8 +919,8 @@ export class World {
     if (end.type === 'stop') {
       b.s = sEnd - dir * 0.01;
       const sp = Math.abs(b.v);
-      if (sp > 30) this.events.push({ type: 'stop', x: b.x, y: b.y, speed: sp });
-      b.v = -b.v * (end.e ?? 0.3);
+      if (sp > 30) this.events.push({ type: 'stop', x: b.x, y: b.y, speed: sp, ball: b.mat });
+      b.v = -b.v * bounce(b, end.e ?? 0.3);
       if (Math.abs(b.v) < 8) b.v = 0;
       return;
     }
@@ -934,7 +960,7 @@ export class World {
       const dx = b.x - rods[k];
       if (Math.abs(dx) < 4 && b.lastHarp !== k) {
         b.lastHarp = k;
-        this.events.push({ type: 'harp', id: r.id, i: k, x: rods[k], y: b.y, speed: Math.abs(b.v) });
+        this.events.push({ type: 'harp', id: r.id, i: k, x: rods[k], y: b.y, speed: Math.abs(b.v), ball: b.mat });
       }
     }
   }
@@ -1016,7 +1042,7 @@ export class World {
       const hp = r.harp;
       if (b.y > hp.top && b.y < hp.bottom) for (let k = 0; k < hp.rods.length; k++) {
         if (Math.abs(b.x - hp.rods[k]) < 3 && b.lastHarp !== k) {
-          b.lastHarp = k; this.events.push({ type: 'harp', id: r.id, i: k, x: hp.rods[k], y: b.y, speed: sp * 0.6 });
+          b.lastHarp = k; this.events.push({ type: 'harp', id: r.id, i: k, x: hp.rods[k], y: b.y, speed: sp * 0.6, ball: b.mat });
         }
       }
     }
@@ -1113,7 +1139,7 @@ export class World {
       const live = !!mem && this.stepN - mem.n <= 4;
       const side = live ? mem.side : (sd >= 0 ? 1 : -1);
       if (!live && sp > 35) {
-        this.events.push({ type: 'hit', x: qx, y: qy, speed: sp, mat: s.mat, id: s.id || (rotor && rotor.id), note: s.note, snd: s.snd });
+        this.events.push({ type: 'hit', x: qx, y: qy, speed: sp, mat: s.mat, id: s.id || (rotor && rotor.id), note: s.note, snd: s.snd, ball: b.mat });
       }
       b.soft[key] = { side, n: this.stepN, pass: true };
     };
@@ -1233,9 +1259,9 @@ export class World {
         if (along2 > 1 && along2 < r.L - 1) {
           const push = -WIRE_UNDER - 1 - delta;
           b.x += push * nx; b.y += push * ny;
-          const e = r.def.e ?? WIRE_E;
+          const e = bounce(b, r.def.e ?? WIRE_E);
           b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny;
-          if (vn > 40) this.events.push({ type: 'land', x: b.x, y: b.y, speed: vn, mat: r.material, rail: r.id });
+          if (vn > 40) this.events.push({ type: 'land', x: b.x, y: b.y, speed: vn, mat: r.material, rail: r.id, ball: b.mat });
           continue;
         }
       }
@@ -1245,14 +1271,14 @@ export class World {
       if (s <= 0.5 || s >= r.L - 0.5) continue;
       // the impact's friction takes speed off the roll (it matters when a ball slams into a hook)
       let vt = b.vx * r.tx[i] + b.vy * r.ty[i];
-      vt = Math.sign(vt) * Math.max(0, Math.abs(vt) - (r.def.mu ?? 0.3) * -vn);
+      vt = Math.sign(vt) * Math.max(0, Math.abs(vt) - (r.def.mu ?? 0.3) * b.of.mu * -vn);
       // a rail that could not hold the ball at this speed (the underside of a loop,
       // a hook met from outside) is just a wire it bounces off
       const fn = vt * vt * r.kn[i] - G * ny;
       const holds = r.lock || fn >= this.holdLim(r);
-      const cap = this.real ? Math.min(r.def.capture ?? CAPTURE, REAL_CATCH / (r.def.e ?? WIRE_E)) : (r.def.capture ?? CAPTURE);
+      const cap = this.real ? Math.min(r.def.capture ?? CAPTURE, REAL_CATCH / bounce(b, r.def.e ?? WIRE_E)) : (r.def.capture ?? CAPTURE);
       if (holds && -vn < cap) {
-        if (-vn > 40) this.events.push({ type: 'land', x: b.x, y: b.y, speed: -vn, mat: r.material, rail: r.id });
+        if (-vn > 40) this.events.push({ type: 'land', x: b.x, y: b.y, speed: -vn, mat: r.material, rail: r.id, ball: b.mat });
         this.attach(b, r, s, vt);
         b.lastHarp = -1;
         this.route('land:' + r.id, b);
@@ -1260,9 +1286,9 @@ export class World {
       }
       // bounce
       b.x -= delta * nx; b.y -= delta * ny;
-      const e = r.def.e ?? WIRE_E;
+      const e = bounce(b, r.def.e ?? WIRE_E);
       b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny;
-      this.events.push({ type: 'land', x: b.x, y: b.y, speed: -vn, mat: r.material, rail: r.id });
+      this.events.push({ type: 'land', x: b.x, y: b.y, speed: -vn, mat: r.material, rail: r.id, ball: b.mat });
     }
   }
 
@@ -1348,7 +1374,7 @@ export class World {
       const side = live ? mem.side : (sd >= 0 ? 1 : -1);
       if (!live) {
         const sp = Math.hypot(b.vx, b.vy);
-        if (sp > 35) this.events.push({ type: 'hit', x: qx, y: qy, speed: sp, mat: mat.mat, id: mat.id || (rotor && rotor.id), note: mat.note, snd: mat.snd });
+        if (sp > 35) this.events.push({ type: 'hit', x: qx, y: qy, speed: sp, mat: mat.mat, id: mat.id || (rotor && rotor.id), note: mat.note, snd: mat.snd, ball: b.mat });
         // barely any: a ball that plays a run of strings keeps to the beat grid
         const damp = 1 - Math.min(0.004, 0.0012 * ((mat.soft ? mat.soft.k : 10000) / 20000));
         b.vx *= damp; b.vy *= damp;
@@ -1382,24 +1408,25 @@ export class World {
     const rvx = b.vx - vqx, rvy = b.vy - vqy;
     const vn = rvx * nx + rvy * ny;
     if (vn >= 0) return;
-    const m = 1;
+    const m = b.m;
     const kN = 1 / m + (rig ? rig.invMass(rotor, qx, qy, nx, ny) : rn * rn * invI);
-    const e = -vn > 60 ? (mat.e ?? 0.3) : 0;
+    const e = -vn > 60 ? bounce(b, mat.e ?? 0.3) : 0;
     const jn = -(1 + e) * vn / kN;
-    b.vx += jn * nx; b.vy += jn * ny;
+    b.vx += jn * nx / m; b.vy += jn * ny / m;
     if (rotor) { if (rig) rig.push(rotor, qx, qy, nx, ny, -jn); else rotor.omega -= jn * rn * invI; rotor.touchN = this.stepN; }
     // a bumper: struck hard enough, its ring snaps out and throws the ball
-    if (mat.kick && -vn > 40) { b.vx += mat.kick * nx; b.vy += mat.kick * ny; this.events.push({ type: 'kick', x: qx, y: qy, id: mat.id, speed: -vn }); }
+    // (the same energy each time, so a lighter ball leaves faster)
+    if (mat.kick && -vn > 40) { const k = mat.kick / Math.sqrt(m); b.vx += k * nx; b.vy += k * ny; this.events.push({ type: 'kick', x: qx, y: qy, id: mat.id, speed: -vn, ball: b.mat }); }
     // friction with spin
     const vt = rvx * tx + rvy * ty - b.w * BALL_R;
-    const kT = 1 / m + BALL_R * BALL_R * B_INV_I + (rig ? rig.invMass(rotor, qx, qy, tx, ty) : rt * rt * invI);
+    const kT = 1 / m + BALL_R * BALL_R * B_INV_I / m + (rig ? rig.invMass(rotor, qx, qy, tx, ty) : rt * rt * invI);
     let jt = -vt / kT;
-    const mu = mat.mu ?? MU;
+    const mu = (mat.mu ?? MU) * b.of.mu;
     if (jt > mu * jn) jt = mu * jn; else if (jt < -mu * jn) jt = -mu * jn;
-    b.vx += jt * tx; b.vy += jt * ty;
-    b.w -= BALL_R * jt * B_INV_I;
+    b.vx += jt * tx / m; b.vy += jt * ty / m;
+    b.w -= BALL_R * jt * B_INV_I / m;
     if (rig) rig.push(rotor, qx, qy, tx, ty, -jt); else if (rotor) rotor.omega -= jt * rt * invI;
-    if (-vn > 45) this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat || 'wire', id: mat.id || (rotor && rotor.id), part: mat._part, note: mat.note, snd: mat.snd });
+    if (-vn > 45) this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat || 'wire', id: mat.id || (rotor && rotor.id), part: mat._part, note: mat.note, snd: mat.snd, ball: b.mat });
   }
 
   // a string or a drum skin gives: the ball sinks in against a spring and is
@@ -1417,14 +1444,15 @@ export class World {
     let vn = (b.vx - vqx) * nx + (b.vy - vqy) * ny;
     // a new touch, not the same one held for several steps, sounds it
     if (fresh && -vn > 45) {
-      this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat, id: mat.id || (rotor && rotor.id), part: mat._part, note: mat.note, snd: mat.snd });
+      this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat, id: mat.id || (rotor && rotor.id), part: mat._part, note: mat.note, snd: mat.snd, ball: b.mat });
     }
     if (mem && -vn > mem.vin) mem.vin = -vn;
     // a band bumper snaps back as the ball leaves it: harder than it went in
     if (mat.kick && mem && !mem.kicked && vn > 0 && pen < 2 && mem.vin > 60) {
       mem.kicked = true;
-      this.events.push({ type: 'kick', x: qx, y: qy, id: mat.id, speed: mem.vin });
-      b.vx += mat.kick * nx; b.vy += mat.kick * ny; vn += mat.kick;
+      this.events.push({ type: 'kick', x: qx, y: qy, id: mat.id, speed: mem.vin, ball: b.mat });
+      const k = mat.kick / Math.sqrt(b.m);
+      b.vx += k * nx; b.vy += k * ny; vn += k;
     }
     if (rotor) rotor.touchN = this.stepN;
     // past its give it is as hard as anything
@@ -1435,12 +1463,12 @@ export class World {
     }
     const a = S.k * pen - S.c * vn;
     if (a <= 0) return;
-    const dv = a * DT;
+    const J = a * DT, dv = J / b.m;   // the push, and what it does to the ball
     b.vx += nx * dv; b.vy += ny * dv;
-    if (rig) rig.push(rotor, qx, qy, nx, ny, -dv); else if (rotor) rotor.omega -= dv * rn * invI;
+    if (rig) rig.push(rotor, qx, qy, nx, ny, -J); else if (rotor) rotor.omega -= J * rn * invI;
     // a little drag along it, so a ball can come to rest on a slack string
     const tx = -ny, ty = nx, vt = (b.vx - vqx) * tx + (b.vy - vqy) * ty;
-    const f = Math.min(Math.abs(vt), (mat.mu ?? 0.1) * dv) * Math.sign(vt);
+    const f = Math.min(Math.abs(vt), (mat.mu ?? 0.1) * b.of.mu * dv) * Math.sign(vt);
     b.vx -= f * tx; b.vy -= f * ty;
   }
 
@@ -1629,17 +1657,17 @@ export class World {
         const va = this.vel(a), vc = this.vel(c);
         const vn = (vc[0] - va[0]) * nx + (vc[1] - va[1]) * ny;
         if (vn >= 0) continue;
-        const e = -vn > 80 ? BALL_E : 0;
+        const e = -vn > 80 ? Math.min(0.95, BALL_E * (a.of.e + c.of.e) / 2) : 0;
         const jn = -(1 + e) * vn / sum;
         this.push(a, -jn * nx, -jn * ny);
         this.push(c, jn * nx, jn * ny);
-        if (-vn > 60) this.events.push({ type: 'clack', x: (a.x + c.x) / 2, y: (a.y + c.y) / 2, speed: -vn });
+        if (-vn > 60) this.events.push({ type: 'clack', x: (a.x + c.x) / 2, y: (a.y + c.y) / 2, speed: -vn, ball: a.mat, ball2: c.mat });
       }
     }
   }
   invMassAlong(b, nx, ny) {
-    if (b.state === 'free') return 1;
-    if (b.state === 'rail') { const [i] = b.rail.idx(b.s); const d = b.rail.tx[i] * nx + b.rail.ty[i] * ny; return d * d; }
+    if (b.state === 'free') return 1 / b.m;
+    if (b.state === 'rail') { const [i] = b.rail.idx(b.s); const d = b.rail.tx[i] * nx + b.rail.ty[i] * ny; return d * d / b.m; }
     return 0;
   }
   vel(b) {
@@ -1651,6 +1679,7 @@ export class World {
     else if (b.state === 'rail') { const [i] = b.rail.idx(b.s); b.s = Math.min(b.rail.L, Math.max(0, b.s + dx * b.rail.tx[i] + dy * b.rail.ty[i])); }
   }
   push(b, jx, jy) {
+    jx /= b.m; jy /= b.m;
     if (b.state === 'free') { b.vx += jx; b.vy += jy; return; }
     if (b.state === 'rail') {
       const r = b.rail; const [i] = r.idx(b.s);
@@ -1687,9 +1716,9 @@ export class World {
             const rel = q.v - p.v;
             if (rel < 0) {
               const e = rel < -60 ? 0.35 : 0;
-              const j = -(1 + e) * rel / 2;
-              p.v -= j; q.v += j;
-              if (-rel > 50) this.events.push({ type: 'clack', x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, speed: -rel });
+              const j = -(1 + e) * rel / (1 / p.m + 1 / q.m);
+              p.v -= j / p.m; q.v += j / q.m;
+              if (-rel > 50) this.events.push({ type: 'clack', x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, speed: -rel, ball: p.mat, ball2: q.mat });
             }
           }
         }
@@ -1705,11 +1734,11 @@ export class World {
       if (e.type !== 'gate') continue;
       const q = this.balls.filter(b => b.state === 'rail' && b.rail === r).sort((a, c) => c.s - a.s);
       if (!q.length || q[0].s < r.L - 1.5) { r.gateLoad = 0; continue; }
-      let n = 1;
-      for (let k = 1; k < q.length; k++) { if (q[k - 1].s - q[k].s < 2 * BALL_R + 1.5) n++; else break; }
+      let n = 1, m = q[0].m;
+      for (let k = 1; k < q.length; k++) { if (q[k - 1].s - q[k].s < 2 * BALL_R + 1.5) { n++; m += q[k].m; } else break; }
       r.gateLoad = n;
       const [i] = r.idx(r.L);
-      const push = n * ROLL * G * Math.abs(r.ty[i]);
+      const push = m * ROLL * G * Math.abs(r.ty[i]);
       const g = this.rotorById[e.rotor];
       g.omega -= (push * e.arm / g.I) * dt;
     }
@@ -1776,13 +1805,13 @@ export class World {
     for (const p of pins) {
       if (k >= n) break;
       const b = this.addBall(x, p.ay - BALL_R - 6);
-      b.vy = -L.speed; k++;
+      this.dress(b); b.vy = -L.speed; k++;
     }
     const q = this.railById[this.layout.respawnRail];
     let s = q ? q.L : 0;
     while (k < n && s > 2 * BALL_R) {
       const b = this.addBall(0, 0);
-      this.attach(b, q, s, 0);
+      this.dress(b); this.attach(b, q, s, 0);
       s -= 2 * BALL_R + 0.5; k++;
     }
     while (k < n) { this.respawn(this.addBall(0, 0)); k++; }
@@ -1797,7 +1826,7 @@ export class World {
     const taken = this.balls.filter(o => o !== b && o.state === 'rail' && o.rail === q).map(o => o.s).sort((a, c) => a - c);
     let s = 40;
     for (const t of taken) if (Math.abs(t - s) < 2 * BALL_R + 1) s = t + 2 * BALL_R + 1;
-    this.attach(b, q, Math.min(s, q.L), 60);
+    this.dress(b); this.attach(b, q, Math.min(s, q.L), 60);
   }
 }
 
@@ -1807,7 +1836,7 @@ export class World {
 // there if it falls out and the machine has no drop or lift to send it to
 World.prototype.addPlaced = function (d) {
   const b = this.addBall(d.x, d.y);
-  b.part = d.id; b.home = d; b.tint = d.tint;
+  b.part = d.id; b.home = d; b.tint = d.tint; this.dress(b);
   this.placeHome(b);
   return b;
 };
@@ -1840,6 +1869,7 @@ World.prototype.park = function (b) {
   b.rail = null; b.helix = null; b.funnel = null; b.hold = null; b.portalLock = null; b.skipHelix = null; b.skipHelixT = 0;
   b.vx = 0; b.vy = 0; b.v = 0; b.w = 0; b.z = 0;
   if (best) { b.x = best.x; b.y = best.y; }
+  this.dress(b);
 };
 
 World.prototype.spawnStep = function (dt) {

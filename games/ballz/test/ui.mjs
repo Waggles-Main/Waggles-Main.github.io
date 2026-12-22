@@ -502,6 +502,32 @@ export async function run(SF) {
     ok(false, `strip and motion test threw: ${err && err.stack ? err.stack : err}`);
   }
 
+  // The tab keeps the game's name after a machine is renamed
+  try {
+    const el = document.getElementById('m-name'); app.load(PRESETS.starter(), { balls: 2, warm: 0 });
+    el.value = 'Tab test'; el.onchange({ target: el });
+    ok(document.title === 'Tab test — Ballz' && app.scene.name === 'Tab test', `title: a renamed machine shows as "${document.title}"`);
+  } catch (err) {
+    ok(false, `title test threw: ${err && err.stack ? err.stack : err}`);
+  }
+
+  // Balls change material while they are running, and Undo changes them back
+  try {
+    app.load(PRESETS.starter(), { balls: 2, warm: 1 }); document.querySelector('#mode [data-mode=build]').click();
+    const drop = app.scene.parts.find(p => p.type === 'drop'), loose = () => app.world.balls.map(b => b.mat).join();
+    editor.select(drop.id);
+    document.querySelector('#i-tabs [data-tab=physics]').click();
+    const row = document.querySelector('#sheet-inspect button[data-v=rubber]');
+    ok(row && loose() === 'steel,steel', 'balls: a drop offers its materials, and starts with steel');
+    if (row) row.click();
+    app.rebuild();
+    ok(drop.mat === 'rubber' && loose() === 'rubber,rubber', `balls: the ones already out change too (${loose()})`);
+    editor.undo(); app.rebuild();
+    ok(loose() === 'steel,steel', 'balls: and Undo changes them back');
+  } catch (err) {
+    ok(false, `ball material test threw: ${err && err.stack ? err.stack : err}`);
+  }
+
   // A stored lever turns into arms, and Undo brings the stored one back
   try {
     app.load(PRESETS.summer(), { balls: 0, warm: 0 }); app.rebuild();

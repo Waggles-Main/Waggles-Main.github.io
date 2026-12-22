@@ -1359,7 +1359,9 @@ export class StudioRenderer {
   drawBalls(ctx, view, opts, dt) {
     // a ball's colour and trail come from the ball part, or the drop it fell from
     const pal = this.P.balls, fxOf = b => this.fxs[b.part] || this.fxs[b.spawn] || null;
-    const col = b => { const f = fxOf(b); return (f && f.color) || (b.tint && (TINTS[b.tint] || (b.tint[0] === '#' ? b.tint : null))) || pal[b.id % pal.length]; };
+    // nylon is white unless you give it a colour, with a grey trail to show it moving
+    const plain = b => b.mat === 'nylon' && !(fxOf(b) && fxOf(b).color) && !b.tint;
+    const col = b => { const f = fxOf(b); return (f && f.color) || (b.tint && (TINTS[b.tint] || (b.tint[0] === '#' ? b.tint : null))) || (plain(b) ? '#f4f5f2' : pal[b.id % pal.length]); };
     const KEEP = { short: 16, long: 64, glow: 40, off: 0 };
     for (const b of this.world.balls) {
       if (b.state === 'wait') { this.trails.delete(b); continue; }
@@ -1371,7 +1373,7 @@ export class StudioRenderer {
       if (dt > 0) { tr.push(b.x, b.y); while (tr.length > keep) tr.splice(0, 2); }
       const n = tr.length;
       if (n < 6 || Math.hypot(tr[n - 2] - tr[0], tr[n - 1] - tr[1]) <= 18) continue;
-      const c = col(b);
+      const c = plain(b) ? '#94a3b8' : col(b);
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       if (kind === 'short') {
         ctx.beginPath(); ctx.moveTo(tr[0], tr[1]);
@@ -1404,8 +1406,18 @@ export class StudioRenderer {
         ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, r * 2.6, 0, TAU); ctx.fill();
       }
       ctx.translate(b.x, b.y);
-      dot(ctx, 0, 0, r, this.ballFill(ctx, col(b)), INK, 1.5);
-      dot(ctx, -r * 0.34, -r * 0.4, r * 0.2, 'rgba(255,255,255,0.85)', null);
+      dot(ctx, 0, 0, r, this.ballFill(ctx, col(b), b.mat), INK, 1.5);
+      if (b.mat === 'steel') dot(ctx, -r * 0.34, -r * 0.4, r * 0.2, 'rgba(255,255,255,0.85)', null);
+      else if (b.mat === 'glass') {
+        // light comes in at the top left and gathers at the far side
+        ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = r * 0.17;
+        ctx.beginPath(); ctx.arc(0, 0, r * 0.66, Math.PI * 1.08, Math.PI * 1.5); ctx.stroke();
+        dot(ctx, r * 0.36, r * 0.4, r * 0.15, 'rgba(255,255,255,0.75)', null);
+      } else if (b.mat === 'rubber') {
+        // no shine: a moulded seam round the middle instead
+        ctx.strokeStyle = 'rgba(17,24,39,0.35)'; ctx.lineWidth = r * 0.13;
+        ctx.beginPath(); ctx.arc(0, 0, r * 0.56, 0, TAU); ctx.stroke();
+      }
       ctx.translate(-b.x, -b.y);
     }
     if (opts.mark) for (const b of opts.mark) {
@@ -1415,14 +1427,21 @@ export class StudioRenderer {
   }
 
   // a ball lit from the top left: bright there, in its own shade at the far side
-  ballFill(ctx, c) {
-    let g = this.balls.get(c);
+  ballFill(ctx, c, mat = 'steel') {
+    const key = c + mat;
+    let g = this.balls.get(key);
     if (!g) {
       const r = BALL_R;
-      g = ctx.createRadialGradient(-r * 0.38, -r * 0.45, r * 0.1, -r * 0.1, -r * 0.12, r * 1.12);
-      g.addColorStop(0, lighten(c, 0.62)); g.addColorStop(0.42, c); g.addColorStop(1, shade(c, 0.4));
+      if (mat === 'glass') {        // see-through in the middle, its colour at the rim
+        g = ctx.createRadialGradient(r * 0.25, r * 0.3, r * 0.05, 0, 0, r);
+        g.addColorStop(0, 'rgba(255,255,255,0.55)'); g.addColorStop(0.55, rgba(c, 0.34)); g.addColorStop(1, rgba(c, 0.88));
+      } else {
+        g = ctx.createRadialGradient(-r * 0.38, -r * 0.45, r * 0.1, -r * 0.1, -r * 0.12, r * 1.12);
+        const [hi, lo] = mat === 'rubber' ? [0.08, 0.3] : mat === 'nylon' ? [0.5, 0.18] : [0.62, 0.4];
+        g.addColorStop(0, lighten(c, hi)); g.addColorStop(0.42, c); g.addColorStop(1, shade(c, lo));
+      }
       if (this.balls.size > 60) this.balls.clear();
-      this.balls.set(c, g);
+      this.balls.set(key, g);
     }
     return g;
   }

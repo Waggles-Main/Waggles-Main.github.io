@@ -21,7 +21,7 @@ engine code.
 | 6 | **End item** | What sits on the end of an arm | Hook, cup, post, striker, weight; proposed: paddle, magnet, socket | arm `end` |
 | 7 | **Voice** | What a hit sounds like | Bell, chime, wood, drum, cymbal, string, pad; proposed: piano, marimba and the rest of `VOICES` | `mat` on a shape, `audio.js` |
 | 8 | **Socket** | A named point on a body that other parts clip onto | Position from the arms and ends | `mountSockets`, `attachPoints` |
-| 9 | **Source** | Where balls come from | Drop (interval), placed ball, chain lift | `spawns`, `balls`, `Lift` |
+| 9 | **Source** | Where balls come from | Drop (interval), placed ball, chain lift; each sets what its balls are made of | `spawns`, `balls`, `Lift` |
 | 10 | **Portal** | Takes a ball in, sends it out elsewhere | Channel, in, out or both, exit angle, speed | `portals` |
 | 11 | **Coil** | A spiral a ball runs down | Turns, height, width, lean, direction | `Helix` (still a scripted path) |
 | 12 | **Funnel** | Springy prongs that catch a ball and pass it out of a throat | Width, depth, prongs, give | `funnels` |

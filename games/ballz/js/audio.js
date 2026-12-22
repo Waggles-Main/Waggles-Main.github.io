@@ -3,6 +3,8 @@
 // a ten-rod harp tuned to a pentatonic scale, clicks and clacks of balls on
 // wire, whisk twangs, the hum of balls rolling and the lift motor.
 
+import { BALLS } from './engine.js';
+
 const PENTA = [0, 2, 4, 7, 9];
 const midi = n => 440 * Math.pow(2, (n - 69) / 12);
 // the harp's rods: the tall ones on the left are the low notes
@@ -431,10 +433,22 @@ export class Sound {
     this.noiseBurst(x, y, f * (1 + (Math.random() - 0.5) * 0.2), 4, 0.025, a, 0.25);
     this.modal(x, y, f * 0.55, [[1, 1, 0.03], [2.7, 0.5, 0.015]], a * 0.5, { wet: 0.3, pool: 'fx' });
   }
-  clack(x, y, v) {
+  // two balls meeting: the softer of the two sets the sound
+  clack(x, y, v, one = 'steel', two = 'steel') {
     if (!this.allow('clack', 0.015)) return;
-    const a = 0.09 * Math.min(1, v);
+    const a = 0.09 * Math.min(1, v), soft = ['rubber', 'nylon', 'glass'].find(m => m === one || m === two);
     if (a < 0.008) return;
+    if (soft === 'rubber') { this.modal(x, y, 190 + Math.random() * 30, [[1, 1, 0.05], [1.8, 0.4, 0.03]], a * 1.3, { wet: 0.12, pool: 'fx' }); return; }
+    if (soft === 'nylon') {
+      this.noiseBurst(x, y, 1500, 2, 0.014, a * 0.7, 0.15);
+      this.modal(x, y, 980 + Math.random() * 120, [[1, 1, 0.018]], a * 0.7, { wet: 0.15, pool: 'fx' });
+      return;
+    }
+    if (soft === 'glass') {
+      this.noiseBurst(x, y, 5200, 3, 0.012, a * 0.7, 0.25);
+      this.modal(x, y, 3900 + Math.random() * 500, [[1, 1, 0.05], [1.62, 0.5, 0.03]], a * 0.7, { wet: 0.3, pool: 'fx' });
+      return;
+    }
     this.noiseBurst(x, y, 3300, 2.5, 0.018, a, 0.2);
     this.modal(x, y, 2100 + Math.random() * 300, [[1, 1, 0.012]], a * 0.6, { wet: 0.2, pool: 'fx' });
   }
@@ -449,7 +463,7 @@ export class Sound {
 
   event(e) {
     if (!this.live || this.paused) return;
-    const v = (e.speed || 0);
+    const v = (e.speed || 0), pitch = e.ball ? BALLS[e.ball].pitch : 1;   // a rubber ball thuds where a glass one clicks
     switch (e.type) {
       case 'limit': {
         if (e.struck) break;   // its striker met an instrument: that sounds instead
@@ -489,11 +503,11 @@ export class Sound {
         else this.tick(e.x, e.y, v / 900, 2600);
         break;
       case 'land':
-        if (e.mat === 'tray') this.tick(e.x, e.y, v / 700, 1700, 'tray');
-        else this.tick(e.x, e.y, v / 900, 2700);
+        if (e.mat === 'tray') this.tick(e.x, e.y, v / 700, 1700 * pitch, 'tray');
+        else this.tick(e.x, e.y, v / 900, 2700 * pitch);
         break;
-      case 'stop': if (e.mat === 'gate') this.clunk(e.x, e.y, v / 900); else this.tick(e.x, e.y, v / 700, 2300, 'stop'); break;
-      case 'clack': this.clack(e.x, e.y, v / 500); break;
+      case 'stop': if (e.mat === 'gate') this.clunk(e.x, e.y, v / 900); else this.tick(e.x, e.y, v / 700, 2300 * pitch, 'stop'); break;
+      case 'clack': this.clack(e.x, e.y, v / 500, e.ball, e.ball2); break;
       case 'kick': this.snap(e.x, e.y, 0.6, 'kick:' + e.id); break;
       case 'flip': if (e.up) this.snap(e.x, e.y, 0.5, 'flip:' + e.id); else this.tick(e.x, e.y, 0.25, 1100, 'flipdown'); break;
       case 'harp': this.harp(e.i, e.x, e.y, v / 700); break;
@@ -673,19 +687,20 @@ export class Sound {
     this.view = view;
     if (!this.ctx || !this.enabled) return;
     const t = this.ctx.currentTime;
-    let roll = 0, wx = 0;
+    let roll = 0, wx = 0, tone = 0;
     for (const b of world.balls) {
       if (b.state !== 'rail') continue;
       const v = Math.abs(b.v);
       if (v < 15) continue;
       const w = Math.min(1, v / 1400);
       const { g } = this.place(b.x, b.y);
-      roll += w * w * g; wx += b.x * w * w * g;
+      const k = w * w * g * b.of.hum;
+      roll += k; wx += b.x * k; tone += b.of.pitch * k;
     }
     const running = dt > 0 && !this.paused;
     const rg = running ? Math.min(0.3, roll * 0.16) * this.mix.machine : 0;
     this.rollGain.gain.setTargetAtTime(rg, t, 0.06);
-    this.rollFilter.frequency.setTargetAtTime(500 + Math.min(1400, roll * 220), t, 0.1);
+    this.rollFilter.frequency.setTargetAtTime((500 + Math.min(1400, roll * 220)) * (roll > 0 ? tone / roll : 1), t, 0.1);
     if (this.rollPan && roll > 0) this.rollPan.pan.setTargetAtTime(this.place(wx / roll, 580).pan, t, 0.1);
     const lift = world.lift;
     const mg = running && lift ? 0.022 * this.place(lift.top[0], (lift.top[1] + lift.bottom[1]) / 2).g * this.mix.machine : 0;

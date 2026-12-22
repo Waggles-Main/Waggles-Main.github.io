@@ -4,7 +4,7 @@
 // picture never waits for it. It is the timing for a single ball: others
 // knocking into it, and the drop's own tiny wobble, are left out.
 
-import { World, DT } from './engine.js';
+import { World, DT, setMat } from './engine.js';
 import { compile } from './scene.js';
 import { beatOf, beatSource } from './beat.js';
 
@@ -25,6 +25,7 @@ export class Ghost {
     this.world = new World(layout, { seed: 1 });
     this.ball = this.world.addBall(this.src.x, this.src.y, 'free');
     this.ball.vx = 0; this.ball.vy = this.src.vy;
+    setMat(this.ball, this.src.mat);
     this.path.push([this.src.x, this.src.y]);
     this.mark();
   }

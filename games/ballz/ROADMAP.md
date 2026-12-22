@@ -54,6 +54,8 @@ Release checks for v1:
 | B14 | A harp's Sound settings did nothing, and a part given a new sound played C5, not the note it showed. | **Fixed (M4).** |
 | B15 | For ten minutes after an update, a browser could run new scripts beside old ones. | **Fixed (M4).** Every script carries a version (`test/stamp.mjs`). |
 | B16 | A drop's timing slipped by up to a step per ball, so a tune drifted. | **Fixed (M4).** |
+| B17 | A ball flying through a harp ignored the harp's Sound settings. | **Fixed (M5).** |
+| B18 | After a save or a rename, the browser tab said Daddy Waggles, not Ballz. | **Fixed (M6).** |
 
 ## 3. Every request so far, and where it stands
 
@@ -164,7 +166,8 @@ B1 and B3 above, with their tests.
 
 | Item | Size |
 |---|---|
-| Ball materials: steel, nylon, glass, rubber (weight, bounce, sound) | M |
+| Ball materials: steel, glass, nylon, rubber. Set on a ball drop, a placed ball or the chain lift (Physics tab, **Made of**). Weight, bounce, grip, sound and look. The sculpture stays steel. | **Done** |
+| A lever, seesaw or dumper says which balls tip it (any, steel only, or two at once). Today a nylon ball can sit on a lever weighted for steel with nothing to say why. | S |
 | A real coil made of wire (B7) | L |
 | Sensor: a line that fires a flipper, a portal or a sound when a ball crosses it | M |
 | End items: magnet (holds a ball until the arm tips), paddle (for water-wheel spinners) | M |

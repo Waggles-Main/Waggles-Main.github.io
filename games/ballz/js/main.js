@@ -2,7 +2,7 @@
 // George Rhoads Sculpture and the examples are in the menu, to play or pull
 // apart.
 
-import { World, BALL_R, DT } from './engine.js';
+import { World, BALL_R, DT, BALLS } from './engine.js';
 import { StudioRenderer } from './studio.js';
 import { Sound, harpNote } from './audio.js';
 import { compile, PRESETS, deserialize, serialize, rotorAt, isReal, eventPart, voiceNote, multiNote, keyRow, fitNotes, SCULPTURE } from './scene.js';
@@ -112,6 +112,7 @@ function transfer(old, w) {
     const n = w.addBall(b.x, b.y);
     for (const k of ['id', 'vx', 'vy', 'w', 'z', 'still', 'funnelT', 'lastHarp', 'trail', 'u', 'v', 'hx0', 'hy0', 'waitT', 'spawn', 'rest']) if (b[k] !== undefined) n[k] = b[k];
     if (def) { n.part = def.id; n.home = def; n.tint = def.tint; }
+    w.dress(n);
     map.set(b, n);
     if (b.state === 'rail') {
       const r = w.railById[b.rail.id];
@@ -232,7 +233,7 @@ function clearShareBar() {
 function syncName() {
   const name = app.scene.name || 'My machine';
   $('name').textContent = name; $('m-name').value = name;
-  document.title = `${name} — Daddy Waggles`;
+  document.title = `${name} — Ballz`;
 }
 
 // the first edit gives a machine its own save slot
@@ -1143,7 +1144,7 @@ $('bounds').onclick = () => { setBounds(!app.bounds); toast(app.bounds ? 'Showin
 setBounds(store.get('sf.bounds') === '1');
 $('m-name').onchange = e => {
   app.scene.name = e.target.value.trim().slice(0, 48) || 'My machine';
-  $('name').textContent = app.scene.name; document.title = `${app.scene.name} — Daddy Waggles`;
+  syncName();
   editor.commit();
 };
 
@@ -1365,6 +1366,8 @@ function tick(now) {
   if (app.playing) w.advance(dt, app.speed);
   const B = beatOf(app.scene), src = B.on && beatSource(app.scene), beatFrom = src ? src.id : null;
   for (const e of w.events) {
+    // a soft or light ball rings things less than a steel one
+    if (e.ball && BALLS[e.ball].loud !== 1) e.speed *= BALLS[e.ball].loud;
     const id = eventPart(e, app.layout.owner), V = id && app.layout.voices[id];
     if (e.type === 'spawn' && e.t != null && (!beatFrom || e.id === beatFrom)) strip.beatAt = strip.t + e.t - w.time;
     showHit(e, id, V);

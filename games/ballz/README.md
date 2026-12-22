@@ -70,7 +70,7 @@ controls that every part using it shares. `PRIMITIVES.md` has the full list.
 | basket | basket, the whisk's cone               | width, depth, tilt, prongs, throat, soak, centring |
 | body   | lever, pendulum, seesaw, spinner, dumper, flipper | arms or plank or paddles, limits, friction, weights |
 | solid  | bell / bumper, pad (gong included), chime tube, string, band bumper, piano keys, horn | size, tilt, bounce, grip, kick, tension |
-| other  | portal, chain lift, ball drop, ball    | channel and exit, speed, interval              |
+| other  | portal, chain lift, ball drop, ball    | channel and exit, speed, interval, ball material |
 
 The inspector has up to three tabs. **Physics** always runs in the same order:
 what kind it is, its shape, how it moves, its ends, what it is mounted on.
@@ -88,6 +88,20 @@ you put it, and comes back there if the machine has no drop or lift to send it
 to. Straight track: the Track tool (T) lays one with a drag, angles lock to 5°
 steps with Shift (and on their own within 1.5°), and the inspector takes exact
 numbers. A loop's inspector says whether it can loop from a standing start.
+
+Balls come in four materials, picked on whatever lets them go (a ball drop, a
+Ball part, the chain lift) under **Made of**:
+
+| | Weight | Bounce | Grip | Sound |
+|---|---|---|---|---|
+| Steel | 1 | as the part is set | 1 | the click it always had |
+| Glass | 0.9 | a little more | 0.7 | a higher, brighter click |
+| Nylon | 0.35 | a little more | 1.3 | soft and dull |
+| Rubber | 0.6 | much more, never above 0.95 | 2 | a low thud, and quiet on a track |
+
+They all fall at the same speed, so the beat grid holds for every one of them.
+Levers and seesaws weighted for steel may wait for a second light ball. The
+numbers are in `BALLS` in `js/engine.js`.
 
 The page opens in Build mode with a ball drop, a straight track and 2 balls.
 The George Rhoads Sculpture and five smaller machines are under Examples in the

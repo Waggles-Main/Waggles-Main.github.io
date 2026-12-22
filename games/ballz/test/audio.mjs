@@ -43,6 +43,18 @@ for (const what of ['bell', 'chime', 'drum', 'string', 'cymbal', 'wood', 'pad', 
   ok(`tapping ${what} sounds`, k > 0);
 }
 
+// two balls meeting, and a ball landing: each material makes its own sound
+{
+  const tones = {};
+  for (const m of ['steel', 'glass', 'nylon', 'rubber']) {
+    const s = fresh(), hz = []; const modal = s.modal; s.modal = function (x, y, f, ...a) { hz.push(f); return modal.call(this, x, y, f, ...a); };
+    ok(`${m} balls meeting sound`, count(() => s.event({ type: 'clack', x: 0, y: 0, speed: 400, ball: m, ball2: 'steel' })) > 0);
+    ok(`a ${m} ball landing on a track sounds`, count(() => s.event({ type: 'land', x: 0, y: 0, speed: 600, ball: m })) > 0);
+    tones[m] = hz;
+  }
+  ok('glass clicks highest and rubber thuds lowest', [0, 1].every(i => tones.glass[i] > tones.steel[i] && tones.steel[i] > tones.nylon[i] && tones.nylon[i] > tones.rubber[i]), JSON.stringify(tones));
+}
+
 if (Sound.prototype.setMix) {
   // the mixer: a family's slider changes that family and nothing else
   const loud = (mix, fn) => { const s = fresh(); s.setMix(mix); gains = []; fn(s); return Math.max(0, ...gains.map(g => g.value).filter(v => v < 1)); };

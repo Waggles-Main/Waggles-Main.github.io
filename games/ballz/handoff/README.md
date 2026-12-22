@@ -4,7 +4,8 @@
 George Rhoads Sculpture. The briefs were written before that and say "Summer
 Fantasy" for both. It moved from
 `games/summer-fantasy/` to `games/ballz/`; the git branch keeps its old name.
-M1 to M5 are done and live. After changing anything in `js/`, run `npm run stamp`.
+M1 to M5 are done and live, and so is M6's first
+task, ball materials. After changing anything in `js/`, run `npm run stamp`.
 
 One brief per milestone in [ROADMAP.md](../ROADMAP.md), written so another
 coding agent (Gemini) can pick one up cold. Written 2026-12-19 against commit

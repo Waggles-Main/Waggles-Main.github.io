@@ -22,7 +22,7 @@ export function beatSource(scene) {
     || ps.find(q => q.type === 'drop') || ps.find(q => q.type === 'ball');
   if (!p) return null;
   // a drop lets its ball go at 30 px/s downward (engine spawnStep); a placed ball starts still
-  return { id: p.id, type: p.type, x: p.x, y: p.y, vy: p.type === 'drop' ? 30 : 0 };
+  return { id: p.id, type: p.type, x: p.x, y: p.y, vy: p.type === 'drop' ? 30 : 0, mat: p.mat };
 }
 
 // the lines, from the release down to `depth` px below it

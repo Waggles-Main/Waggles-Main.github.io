@@ -9,7 +9,7 @@
 // Parts are stored in world coordinates. compile() never touches the scene:
 // it works on a copy, because the engine writes into the defs it is given.
 
-import { arc, BALL_R, railAutoSide, Rotor, DT } from './engine.js';
+import { arc, BALL_R, railAutoSide, Rotor, DT, BALLS, ballMat } from './engine.js';
 import { makeLayout } from './layout.js';
 import { KEYS, musicOf, mixOf, tidyMix, scaled, inScale, scaleStep, fitNote, chordNote } from './music.js';
 
@@ -1832,7 +1832,7 @@ export const TYPES = {
       if (d.cord) d.cord = d.cord.map(q => add(q, dx, dy));
       if (d.liftGuide) d.liftGuide = d.liftGuide.map(q => add(q, dx, dy));
     },
-    compile(p, out) { out.setLift(p, p.lift); Object.assign(out.deco, p.deco); },
+    compile(p, out) { out.setLift(p, p.mat ? { ...p.lift, mat: p.mat } : p.lift); Object.assign(out.deco, p.deco); },
     ends(p) {
       const L = p.lift, i = intakeOf(L);
       return [{ x: i[0], y: i[1], kind: 'intake' }];
@@ -1854,7 +1854,7 @@ export const TYPES = {
     label: 'Ball drop', cat: 'Motion', prefix: 'D', blurb: 'Lets balls in from above. Balls that fall out of the machine come back here.',
     create: (x, y) => ({ x, y, every: 1.2 }),
     move(p, dx, dy) { p.x += dx; p.y += dy; },
-    compile(p, out) { out.spawn(p, { id: p.id, x: p.x, y: p.y, every: p.every, ...(p.wobble != null ? { wobble: p.wobble } : {}), ...(out.inTime ? { inTime: true } : {}) }); },
+    compile(p, out) { out.spawn(p, { id: p.id, x: p.x, y: p.y, every: p.every, ...(p.wobble != null ? { wobble: p.wobble } : {}), ...(p.mat ? { mat: p.mat } : {}), ...(out.inTime ? { inTime: true } : {}) }); },
     ends: p => [{ x: p.x, y: p.y, kind: 'drop' }],
     fields: [
       range('Every', p => p.every, (p, v) => { p.every = v; }, 0.3, 8, 0.05, ' s', { hint: 'how often it lets the next ball go' }),
@@ -1866,7 +1866,7 @@ export const TYPES = {
     label: 'Ball', cat: 'Motion', prefix: 'BL', blurb: 'One ball, placed by hand. It starts where you put it: on a track it rolls from there, in the air it drops.',
     create: (x, y) => ({ x, y, tint: 'auto' }),
     move(p, dx, dy) { p.x = r1(p.x + dx); p.y = r1(p.y + dy); },
-    compile(p, out) { out.ball(p, { id: p.id, x: p.x, y: p.y, tint: p.tint === 'auto' ? undefined : p.tint }); },
+    compile(p, out) { out.ball(p, { id: p.id, x: p.x, y: p.y, tint: p.tint === 'auto' ? undefined : p.tint, ...(p.mat ? { mat: p.mat } : {}) }); },
     ends: () => [],
     // its colour and trail are on the Style tab (BALL_STYLE); an old tint still shows until one is picked
     fields: [],
@@ -2124,6 +2124,14 @@ const BALL_STYLE = G('Balls',
   { label: 'Ball colour', kind: 'color', tab: 'style', get: p => (p.fx && p.fx.color) || null, set: (p, v) => { setFx(p, { color: v || undefined }); delete p.tint; }, hint: 'Default gives each ball its own colour' },
   { label: 'Trail', kind: 'seg', tab: 'style', options: TRAILS, get: p => (p.fx && p.fx.trail) || 'short', set: (p, v) => setFx(p, { trail: v === 'short' ? undefined : v }) },
 );
+// what the balls from a part are made of
+const madeOf = hint => G('Balls',
+  { label: 'Made of', kind: 'seg', tab: 'physics', options: Object.entries(BALLS).map(([k, v]) => [k, v.name]), get: p => ballMat(p.mat), set: (p, v) => { if (ballMat(v) === 'steel') delete p.mat; else p.mat = v; }, hint });
+const MADE_OF = {
+  drop: madeOf('steel is heavy; glass is slicker; nylon is light and hardly tips a lever; rubber bounces high. Balls already out change too'),
+  ball: madeOf('steel is heavy; glass is slicker; nylon is light and hardly tips a lever; rubber bounces high'),
+  lift: madeOf('for the balls the lift itself starts with; with a ball drop in the machine, the drop decides. A lever weighted for steel may wait for a second light ball'),
+};
 // a drop can play a note each time it lets a ball go: a metronome for the beat grid
 const DROP_SOUND = G('Voice',
   { label: 'Sounds like', kind: 'voice', tab: 'sound', get: p => voiceOf(p).name || 'silent', set: (p, v) => setVoice(p, { name: v === 'silent' ? undefined : v }), hint: 'plays as each ball is let go: set a hi-hat for a metronome', none: true },
@@ -2136,9 +2144,10 @@ const DECO_STYLE = G('Look',
 );
 for (const [t, T] of Object.entries(TYPES)) {
   if (t.startsWith('deco_')) { T.fields = [...(T.fields || []), ...DECO_STYLE]; continue; }
-  if (['frame', 'plate', 'gate', 'lift'].includes(t)) continue;
-  if (t === 'ball') { T.fields = [...(T.fields || []), ...BALL_STYLE]; continue; }
-  if (t === 'drop') { T.fields = [...(T.fields || []), ...DROP_SOUND, ...BALL_STYLE]; continue; }
+  if (t === 'lift') { T.fields = [...T.fields, ...MADE_OF.lift]; continue; }
+  if (['frame', 'plate', 'gate'].includes(t)) continue;
+  if (t === 'ball') { T.fields = [...(T.fields || []), ...MADE_OF.ball, ...BALL_STYLE]; continue; }
+  if (t === 'drop') { T.fields = [...(T.fields || []), ...MADE_OF.drop, ...DROP_SOUND, ...BALL_STYLE]; continue; }
   T.fields = [...(T.fields || []), ...SOUND_FIELDS, ...STYLE_FIELDS];
 }
 for (const T of Object.values(TYPES)) if (T.fields) T.fields = inOrder(T.fields);

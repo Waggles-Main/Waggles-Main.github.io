@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { World, DT, G, BALL_R } from '../js/engine.js';
+import { World, DT, G, BALL_R, BALLS, setMat } from '../js/engine.js';
 import { makeLayout } from '../js/layout.js';
 import {
   compile, fromLayout, PRESETS, CATALOG, CORE_COMPONENTS,
@@ -597,16 +597,17 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
     for (let k = 0; k < 2 / DT; k++) { w.step(DT); lo = Math.min(lo, w.rotors[1].omega); hi = Math.max(hi, w.rotors[1].omega); }
     ok(hi - lo < 1e-6 && Math.abs(w.rotors[0].theta) > 0.3, 'a balanced wheel on a free pin keeps its spin while its host swings');
   }
-  // a ball's knock on a glued part: angular momentum about the frame pivot is kept
-  {
+  // a ball's knock on a glued part: angular momentum about the frame pivot is
+  // kept, whatever the ball weighs
+  for (const mat of Object.keys(BALLS)) {
     const bar = { id: 'B', pivot: [100, 0], masses: [{ x: 100, y: 40, m: 0.5 }], shapes: [{ type: 'seg', a: [100, -60], b: [100, 60], r: 2.5 }], damp: 0, host: 'A' };
     const w = new World(raw([rod('A', 0, 60, 100, 0, 1), bar]));   // the host arm slopes, so the pin's push turns it
     const g = w.rigs[0]; g.qd[0] = 1.5; g.qd[1] = -2; g.kin(false);
-    const b = { x: 100 + 2.5 + BALL_R, y: -30, vx: -400, vy: 50, w: 0 };
-    const Lm = () => { let L = b.x * b.vy - (b.y - 60) * b.vx; for (const r of w.rotors) for (const m of r.def.masses) { const p = r.world(m.x, m.y, [0, 0]), v = r.rig.vel(r, p[0], p[1], [0, 0]); L += m.m * (p[0] * v[1] - (p[1] - 60) * v[0]); } return L; };
+    const b = { x: 100 + 2.5 + BALL_R, y: -30, vx: -400, vy: 50, w: 0 }; setMat(b, mat);
+    const Lm = () => { let L = b.m * (b.x * b.vy - (b.y - 60) * b.vx); for (const r of w.rotors) for (const m of r.def.masses) { const p = r.world(m.x, m.y, [0, 0]), v = r.rig.vel(r, p[0], p[1], [0, 0]); L += m.m * (p[0] * v[1] - (p[1] - 60) * v[0]); } return L; };
     const L0 = Lm(), w0 = w.rotors[0].omega;
     w.resolve(b, 102.5, -30, 1, 0, 0, { e: 0.6, mu: 0 }, w.rotors[1]);
-    ok(Math.abs(Lm() - L0) < 1e-6 * Math.abs(L0) && b.vx > -250 && Math.abs(w.rotors[0].omega - w0) > 0.05, `a ball knocking a glued part keeps the angular momentum and moves the host too (${L0.toFixed(2)} → ${Lm().toFixed(2)}; ball -400 → ${b.vx.toFixed(0)} px/s; host ${w0.toFixed(2)} → ${w.rotors[0].omega.toFixed(2)} rad/s)`);
+    ok(Math.abs(Lm() - L0) < 1e-6 * Math.abs(L0) && b.vx > -250 && Math.abs(w.rotors[0].omega - w0) > 0.05, `a ${mat} ball knocking a glued part keeps the angular momentum and moves the host too (${L0.toFixed(2)} → ${Lm().toFixed(2)}; ball -400 → ${b.vx.toFixed(0)} px/s; host ${w0.toFixed(2)} → ${w.rotors[0].omega.toFixed(2)} rad/s)`);
   }
   // in a machine: a spinner pinned on the end of a seesaw
   const ss = t => { const p = newPart(t, 'seesaw', 500, 500); p.start = 'right'; return p; };
@@ -796,7 +797,7 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
     t.pts = [[200, 500], [500, 500]];
     if (flipped) flipTrackSide(t);
     const w = new World(compile(s), { seed: 1 });
-    w.balls.push({ state: 'free', x: 350, y: 540, vx: 0, vy: -1200, w: 0, color: 0 });
+    w.addBall(350, 540).vy = -1200;
     let minY = 999;
     for (let k = 0; k < 0.25 / DT; k++) { w.step(DT); minY = Math.min(minY, w.balls[0].y); }
     return minY;
@@ -1446,7 +1447,62 @@ for (const [name, make] of [
   ok(benchMachine().parts.length >= 150, 'the speed check builds its 150-part machine');
 }
 
-// ---- 49. a visit just after an update never mixes old and new scripts
+// ---- 49. ball materials: weight, bounce and grip, from every part that lets balls go
+{
+  const mats = Object.keys(BALLS), put = (p, m) => { TYPES[p.type].fields.find(f => f.label === 'Made of').set(p, m); return p; };
+  const go = (build, secs, each, n = 0) => {
+    const s = PRESETS.blank(); build(s); const w = new World(compile(s), { seed: 3 }); w.populate(n);
+    for (let k = 0; k < secs / DT; k++) { w.step(DT); if (each) each(w); w.events.length = 0; }
+    return w;
+  };
+  // how high it comes back off a wood block, dropped from 300 px
+  const rise = {}, tip = {}, slide = {};
+  for (const m of mats) {
+    let up = false, top = 1e9;
+    go(s => { newPart(s, 'pad', 500, 600).style = 'wood'; put(newPart(s, 'ball', 500, 300), m); }, 1.6, w => { const b = w.balls[0]; if (b.vy < 0) up = true; if (up) top = Math.min(top, b.y); });
+    rise[m] = 600 - BALL_R - top; tip[m] = 0;
+    go(s => { newPart(s, 'seesaw', 500, 500); put(newPart(s, 'ball', 430, 440), m); }, 0.6, w => { tip[m] = Math.max(tip[m], Math.abs(w.rotors[0].omega)); });
+  }
+  const show = o => mats.map(m => `${m} ${o[m].toFixed(1)}`).join(', ');
+  ok(rise.rubber > 1.6 * rise.steel && mats.every(m => rise[m] < 287), `a rubber ball bounces much higher than a steel one, and none gains height (${show(rise)})`);
+  ok(tip.nylon < 0.9 * tip.steel && tip.nylon < tip.rubber && tip.rubber < tip.steel, `the lighter the ball, the less it tips a seesaw (${show(tip)})`);
+
+  // equal knocks: a light ball flies off a heavy one, and what they carry is kept
+  for (const [m1, m2] of [['steel', 'nylon'], ['rubber', 'glass']]) {
+    const w = new World(compile(PRESETS.blank()), { seed: 1 }), a = w.addBall(0, 0), c = w.addBall(2 * BALL_R - 0.5, 0);
+    setMat(a, m1); setMat(c, m2); a.vx = 500; const p0 = a.m * a.vx + c.m * c.vx; w.ballContacts();
+    ok(Math.abs(a.m * a.vx + c.m * c.vx - p0) < 1e-6 && c.vx > a.vx && w.events[0].ball === m1 && w.events[0].ball2 === m2, `${m1} into ${m2}: momentum is kept (${a.vx.toFixed(0)} and ${c.vx.toFixed(0)} px/s)`);
+  }
+
+  // each way into the machine hands out what it is set to, and keeps doing so
+  const lone = go(s => { put(newPart(s, 'drop', 200, 100), 'rubber'); put(newPart(s, 'ball', 800, 100), 'glass'); }, 25, null, 3);
+  ok(lone.balls.filter(b => b.part).every(b => b.mat === 'glass') && lone.balls.filter(b => !b.part).length === 3 && lone.balls.filter(b => !b.part).every(b => b.mat === 'rubber') && lone.stats.lost > 5, 'a drop and a placed ball each keep their own material, time after time');
+  const carried = {};
+  for (const m of mats) {
+    const s = PRESETS.summer(); put(s.parts.find(p => p.type === 'lift'), m);
+    const w = new World(compile(s), { seed: 5 }); w.populate(12);
+    for (let k = 0; k < 20 / DT; k++) { w.step(DT); w.events.length = 0; }
+    carried[m] = w.stats.routes['land:TOP'];
+    ok(w.balls.length === 12 && w.balls.every(b => b.mat === m && isFinite(b.x) && isFinite(b.y)), `the chain lift starts with ${m} balls`);
+  }
+  ok(carried.steel >= 5 && mats.every(m => Math.abs(carried[m] - carried.steel) <= 1), `and brings every kind to the top as fast (${mats.map(m => `${m} ${carried[m]}`).join(', ')} in 20 s)`);
+  // steel is the plain case: nothing is stored for it, and nonsense from a link is steel
+  const plain = newPart(PRESETS.blank(), 'drop', 0, 0); put(plain, 'rubber'); put(plain, 'steel');
+  const odd = []; for (const bad of ['constructor', 'lead', 5, {}]) { const s = PRESETS.blank(); newPart(s, 'ball', 500, 300).mat = bad; const w = new World(compile(deserialize(serialize(s))), { seed: 1 }); w.populate(0); odd.push(w.balls[0].mat); }
+  ok(!('mat' in plain) && odd.every(m => m === 'steel'), 'steel stores nothing, and an unknown material falls back to it');
+  const kept = PRESETS.blank(); put(newPart(kept, 'drop', 500, 100), 'nylon');
+  ok(deserialize(serialize(kept)).parts[0].mat === 'nylon', 'a material is saved with the machine');
+
+  // the timing ghost is made of the same stuff as the ball it stands for
+  const gs = PRESETS.blank(); const gd = put(newPart(gs, 'drop', 500, 100), 'rubber'); gd.wobble = 0; gs.beat = { on: true, bpm: 120, bar: 4, sub: 4, from: null };
+  for (const y of [500, 800]) newPart(gs, 'pad', 500, y).style = 'wood';
+  const gh = new Ghost(gs, { seconds: 2 }); while (!gh.run(1000));
+  const gw = new World(compile(gs), { seed: 9 }); gw.populate(1); const hits = []; let t0 = null;
+  for (let k = 0; k < 4 / DT && hits.length < 3; k++) { gw.step(DT); for (const e of gw.events) { if (e.type === 'spawn' && t0 == null) t0 = k * DT; if (e.type === 'hit') hits.push(k * DT - t0); } gw.events.length = 0; }
+  ok(gh.hits.length >= 3 && hits.length === 3 && hits.every((t, i) => Math.abs(t - gh.hits[i].t) < 0.005), `the ghost of a rubber ball bounces in time with the real one (${hits.map(t => t.toFixed(3))})`);
+}
+
+// ---- 50. a visit just after an update never mixes old and new scripts
 {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace(/\r\n/g, '\n');
   ok(stamped(html) === html, 'index.html carries the version of every script (if not: node test/stamp.mjs)');

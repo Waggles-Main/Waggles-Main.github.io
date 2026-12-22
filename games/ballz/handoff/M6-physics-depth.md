@@ -50,7 +50,12 @@ where parts can be clipped on.
 
 ## Tasks
 
-### 1. Ball materials · M
+### 1. Ball materials · M · done 2026-12-21
+
+In `BALLS`, `setMat` and `World.dress` in `js/engine.js`. Every push on a body
+goes through `b.m`; keep it that way in anything added below. Air drag is the
+same for all four on purpose, so the beat grid holds. What follows is the
+original brief.
 
 **Do.** Add `b.mat` to balls: steel (today's ball, the default), nylon, glass
 and rubber. Each has a mass, a bounce multiplier, a grip and a sound:
