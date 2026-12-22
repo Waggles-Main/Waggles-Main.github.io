@@ -12,17 +12,17 @@ This pass adds the visualisation of the music itself.
 
 ## Ground rules
 
-- **The code:** `games/summer-fantasy/` in the repo `Waggles-Main/Waggles-Main.github.io`. A static GitHub Pages site: vanilla ES modules, Canvas 2D, Web Audio, its own physics engine. No build step, no npm packages, no libraries, no image or sound files. Keep it that way.
+- **The code:** `games/ballz/` in the repo `Waggles-Main/Waggles-Main.github.io`. A static GitHub Pages site: vanilla ES modules, Canvas 2D, Web Audio, its own physics engine. No build step, no npm packages, no libraries, no image or sound files. Keep it that way.
 - **Branch and PR:** branch from the latest `games/summer-fantasy`; open a pull request into `games/summer-fantasy`. Never push to `main`: it is the live site.
 - **Style:** match the code around you. Two-space indent, single quotes, LF line endings, small helpers, comments that say why. Plain words in the UI.
 - **Never commit `_ref/`** (reference photos and video, excluded from git).
 - **Effects never touch physics.** Everything here lives in the renderer and the event loop. `js/engine.js` doesn't change.
 - **Summer Fantasy must run exactly as before.** `test/scene.mjs` section 1 checks the round trip.
-- **Tests, from `games/summer-fantasy/` with Node 22:**
+- **Tests, from `games/ballz/` with Node 22:**
   - `node test/scene.mjs` prints PASS (149 checks at `36e7b1b`; add yours).
   - `node test/stress.mjs --minutes 3` prints PASS, no ball lost or respawned.
   - `node test/throw.mjs 5` prints PASS.
-- **In a browser:** serve the repo root with any static server (`python -m http.server 4322`) and open `http://localhost:4322/games/summer-fantasy/`. `?summer` opens Summer Fantasy, `?fps` shows the frame rate. The console has `window.SF = {app, view, sound, editor, world, renderer}`. A background tab pauses `requestAnimationFrame`, so keep the tab in front, and check frame rates with the tab visible.
+- **In a browser:** serve the repo root with any static server (`python -m http.server 4322`) and open `http://localhost:4322/games/ballz/`. `?summer` opens Summer Fantasy, `?fps` shows the frame rate. The console has `window.SF = {app, view, sound, editor, world, renderer}`. A background tab pauses `requestAnimationFrame`, so keep the tab in front, and check frame rates with the tab visible.
 - **Finish with:** a PR description listing what changed, the test output, the `?bench` numbers before and after, and anything left undone. Mark the M5 rows done in `ROADMAP.md`.
 
 ## What exists, in `js/studio.js`

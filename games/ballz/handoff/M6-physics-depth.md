@@ -15,18 +15,18 @@ under them.
 
 ## Ground rules
 
-- **The code:** `games/summer-fantasy/` in the repo `Waggles-Main/Waggles-Main.github.io`. A static GitHub Pages site: vanilla ES modules, Canvas 2D, Web Audio, its own physics engine. No build step, no npm packages, no libraries, no image or sound files. No physics library either: the engine is ours. Keep it that way.
+- **The code:** `games/ballz/` in the repo `Waggles-Main/Waggles-Main.github.io`. A static GitHub Pages site: vanilla ES modules, Canvas 2D, Web Audio, its own physics engine. No build step, no npm packages, no libraries, no image or sound files. No physics library either: the engine is ours. Keep it that way.
 - **Branch and PR:** branch from the latest `games/summer-fantasy`; open a pull request into `games/summer-fantasy`. Never push to `main`: it is the live site. This milestone is big: one PR per task or two is better than one huge one.
 - **Style:** match the code around you. Two-space indent, single quotes, LF line endings, small helpers, comments that say why. Plain words in the UI.
 - **Never commit `_ref/`** (reference photos and video, excluded from git).
 - **Old machines must still open and behave the same.** Machines are JSON (`scene.parts`). Never change what an existing field means. Every new field defaults to today's behaviour.
 - **Summer Fantasy must run exactly as before.** It runs in Tuned physics and must never jam. `test/scene.mjs` section 1 checks the round trip, and the stress test's strike counts must stay within 10% of the baseline below.
-- **Tests, from `games/summer-fantasy/` with Node 22:**
+- **Tests, from `games/ballz/` with Node 22:**
   - `node test/scene.mjs` prints PASS (149 checks at `36e7b1b`; add yours).
   - `node test/stress.mjs --minutes 3` prints PASS, no ball lost or respawned. Baseline strikes: `{"LBT:max":26,"LBT:min":50,"LBB:max":16,"LBB:min":32,"CHM:min":16,"CHM:max":32,"TIP:max":15}`.
   - `node test/throw.mjs 5` prints PASS.
   - `npm run stress` (10 minutes) before each PR is marked ready. Try `--balls 6` and `--balls 40` too.
-- **In a browser:** serve the repo root with any static server (`python -m http.server 4322`) and open `http://localhost:4322/games/summer-fantasy/`. It opens on a blank machine in Build mode, in Real physics. The console has `window.SF = {app, view, sound, editor, world, renderer}`. The red bounds toggle (O) shows every part's physical shape. A background tab pauses `requestAnimationFrame`, so keep the tab in front.
+- **In a browser:** serve the repo root with any static server (`python -m http.server 4322`) and open `http://localhost:4322/games/ballz/`. It opens on a blank machine in Build mode, in Real physics. The console has `window.SF = {app, view, sound, editor, world, renderer}`. The red bounds toggle (O) shows every part's physical shape. A background tab pauses `requestAnimationFrame`, so keep the tab in front.
 - **Finish with:** a PR description listing what changed, the test output with strike counts, and anything left undone. Update `PRIMITIVES.md` and the M6 rows in `ROADMAP.md`.
 
 ## Read first

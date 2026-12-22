@@ -11,18 +11,18 @@ plays a known melody, built only with the editor.
 
 ## Ground rules
 
-- **The code:** `games/summer-fantasy/` in the repo `Waggles-Main/Waggles-Main.github.io`. A static GitHub Pages site: vanilla ES modules, Canvas 2D, Web Audio, its own physics engine. No build step, no npm packages, no libraries, no image or sound files. Every sound is synthesised in `js/audio.js`. Keep it that way.
+- **The code:** `games/ballz/` in the repo `Waggles-Main/Waggles-Main.github.io`. A static GitHub Pages site: vanilla ES modules, Canvas 2D, Web Audio, its own physics engine. No build step, no npm packages, no libraries, no image or sound files. Every sound is synthesised in `js/audio.js`. Keep it that way.
 - **Branch and PR:** branch from the latest `games/summer-fantasy`; open a pull request into `games/summer-fantasy`. Never push to `main`: it is the live site.
 - **Style:** match the code around you. Two-space indent, single quotes, LF line endings, small helpers, comments that say why. Plain words in the UI.
 - **Never commit `_ref/`** (reference photos and video, excluded from git).
 - **No copyrighted music** in anything that ships: no Zelda, no film, TV or game themes. Public-domain tunes only. The owner plays Zelda songs in their own machines; that's fine, but none ship.
 - **Old machines must still open and sound the same.** Machines are JSON (`scene.parts`). New fields get defaults that keep the old behaviour.
 - **Summer Fantasy must run exactly as before.** `test/scene.mjs` section 1 checks the round trip.
-- **Tests, from `games/summer-fantasy/` with Node 22:**
+- **Tests, from `games/ballz/` with Node 22:**
   - `node test/scene.mjs` prints PASS (149 checks at `36e7b1b`; add yours).
   - `node test/stress.mjs --minutes 3` prints PASS, no ball lost or respawned.
   - `node test/throw.mjs 5` prints PASS.
-- **In a browser:** serve the repo root with any static server (`python -m http.server 4322`) and open `http://localhost:4322/games/summer-fantasy/`. It opens on a blank machine in Build mode. The console has `window.SF = {app, view, sound, editor, world, renderer}`. Sound starts on the first tap (browsers require it). A background tab pauses `requestAnimationFrame`, so keep the tab in front.
+- **In a browser:** serve the repo root with any static server (`python -m http.server 4322`) and open `http://localhost:4322/games/ballz/`. It opens on a blank machine in Build mode. The console has `window.SF = {app, view, sound, editor, world, renderer}`. Sound starts on the first tap (browsers require it). A background tab pauses `requestAnimationFrame`, so keep the tab in front.
 - **Finish with:** a PR description listing what changed, the test output, and anything left undone. Mark the M4 rows done in `ROADMAP.md`.
 
 ## What exists

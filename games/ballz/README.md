@@ -5,8 +5,9 @@ the balls; bells, blocks, strings, piano keys and horns sound when one hits
 them. The showcase machine, "George Rhoads Sculpture", is a playable recreation
 of his *Summer Fantasy* (Creative Machines). A fan tribute, not affiliated.
 
-It was called Summer Fantasy until 2026-12-21. The folder and the address keep
-that name, so links and saved machines still work.
+It was called Summer Fantasy until 2026-12-21, and lived at
+`/games/summer-fantasy/`. That address now forwards here, with any shared
+machine in the link. Saved machines belong to the whole site, so they came along.
 
 Vanilla ES modules, Canvas 2D and Web Audio. No build step, no libraries, no
 image or sound files.

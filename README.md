@@ -6,7 +6,8 @@ deliberate). GitHub Pages serves these files exactly as they are.
 ```
   index.html        home, three doors
   games/index.html  the games list: Ballz and AlphaBoss
-  games/summer-fantasy/   the ball machine (see its README)
+  games/ballz/            the ball machine (see its README)
+  games/summer-fantasy/   its old address: only forwards to games/ballz/
   concepts.html     comic viewer   <- data/comics.json  + images/comics/
   art.html          art gallery    <- data/art.json     + images/art/
   css/site.css      all styling
@@ -30,12 +31,12 @@ deliberate). GitHub Pages serves these files exactly as they are.
 
 `/games/` lists every game. Add a `.door` there for a new one.
 
-`/games/summer-fantasy/` is Ballz: build ball machines that play music, or play
+`/games/ballz/` is Ballz: build ball machines that play music, or play
 with the George Rhoads Sculpture, after his *Summer Fantasy*:
 vanilla ES modules, Canvas 2D, Web Audio, no build step and no sound files.
 Its physics has a headless stress test:
-`node games/summer-fantasy/test/stress.mjs --minutes 10` must print PASS, and
-`node games/summer-fantasy/test/scene.mjs` checks the editor's part system.
+`node games/ballz/test/stress.mjs --minutes 10` must print PASS, and
+`node games/ballz/test/scene.mjs` checks the editor's part system.
 
 `/AlphaBoss/` is a separate repository (`Waggles-Main/AlphaBoss`) and GitHub
 Pages serves it at that path automatically once this repo owns the domain.

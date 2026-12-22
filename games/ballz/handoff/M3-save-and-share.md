@@ -15,7 +15,7 @@ accounts.
 
 ## Ground rules
 
-- **The code:** `games/summer-fantasy/` in the repo `Waggles-Main/Waggles-Main.github.io`. A static GitHub Pages site: vanilla ES modules, Canvas 2D, Web Audio, its own physics engine. No build step, no npm packages, no libraries, no image or sound files. Keep it that way.
+- **The code:** `games/ballz/` in the repo `Waggles-Main/Waggles-Main.github.io`. A static GitHub Pages site: vanilla ES modules, Canvas 2D, Web Audio, its own physics engine. No build step, no npm packages, no libraries, no image or sound files. Keep it that way.
 - **Branch and PR:** branch from the latest `games/summer-fantasy`; open a pull request into `games/summer-fantasy`. Never push to `main`: it is the live site.
 - **Style:** match the code around you. Two-space indent, single quotes, LF line endings, small helpers, comments that say why. Plain words in the UI.
 - **Never commit `_ref/`** (reference photos and video, excluded from git).
@@ -23,11 +23,11 @@ accounts.
 - **Old machines must still open.** Machines are JSON (`scene.parts`). Never change what an existing field means. New fields get defaults that keep the old behaviour; anything renamed goes through `migrate()` in `js/scene.js`.
 - **Never delete what a user saved.** Existing `localStorage` keys stay readable until their data has been copied somewhere safe.
 - **Summer Fantasy must run exactly as before.** `test/scene.mjs` section 1 checks the round trip.
-- **Tests, from `games/summer-fantasy/` with Node 22:**
+- **Tests, from `games/ballz/` with Node 22:**
   - `node test/scene.mjs` prints PASS (149 checks at `36e7b1b`; add yours).
   - `node test/stress.mjs --minutes 3` prints PASS, no ball lost or respawned.
   - `node test/throw.mjs 5` prints PASS.
-- **In a browser:** serve the repo root with any static server (`python -m http.server 4322`) and open `http://localhost:4322/games/summer-fantasy/`. It opens on a blank machine in Build mode; `?summer` opens Summer Fantasy. The console has `window.SF = {app, view, sound, editor, world, renderer}`. A background tab pauses `requestAnimationFrame`, so keep the tab in front.
+- **In a browser:** serve the repo root with any static server (`python -m http.server 4322`) and open `http://localhost:4322/games/ballz/`. It opens on a blank machine in Build mode; `?summer` opens Summer Fantasy. The console has `window.SF = {app, view, sound, editor, world, renderer}`. A background tab pauses `requestAnimationFrame`, so keep the tab in front.
 - **Finish with:** a PR description listing what changed, the test output, and anything left undone. Mark B2 and the M3 rows done in `ROADMAP.md`.
 
 ## How saving works today
@@ -121,7 +121,7 @@ name as text.
 
 ### 3. Examples · M
 
-**Do.** Ship machines as files under `games/summer-fantasy/machines/` and
+**Do.** Ship machines as files under `games/ballz/machines/` and
 load them with `fetch`. Menu → Examples lists Summer Fantasy plus four small
 demos, each **built in the editor** and saved with "Save as file":
 1. a striker lever that rings a bell, then a second bell, in a short
