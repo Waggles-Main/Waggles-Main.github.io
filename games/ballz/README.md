@@ -36,6 +36,7 @@ image or sound files.
   test/ui.mjs       clicks, drags and edits every part in a real browser (?selftest)
   test/bench.mjs    the speed check (?bench)
   test/make-ode.mjs builds the Ode to Joy example, block by block
+  test/make-marbles.mjs  builds the Two Marbles example, solving every bounce
   test/stamp.mjs    gives each script a version, so updates never mix (see below)
   test/follow.mjs   follow one ball along a route (debugging)
   test/sweep.mjs    compare tunings (debugging)
@@ -125,7 +126,12 @@ menu.
 
 A drop's Wobble gives each ball a small random push. Set it to 0 and every ball
 falls the same way, which a tune needs. *Ode to Joy* in Examples does this: one
-ball, fifteen marimba blocks, every note within 2 ms of the beat.
+ball, fifteen marimba blocks, every note within 2 ms of the beat. *Two Marbles*
+goes further: two glass marbles play an original reggaeton duet, one bouncing
+the tune while the other rolls through the drums and the bass, then they swap.
+Every block and rubber band was angled by running the engine to that note and
+solving for the bounce that lands on the next one; all 125 notes are within
+10 ms of the beat. A machine on the beat grid opens at its first note.
 
 ## Saving and sharing
 

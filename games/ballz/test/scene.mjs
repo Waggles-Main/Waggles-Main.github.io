@@ -565,6 +565,15 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
   };
   const b0 = band(0), b1 = band(260);
   ok(b0.deep > 8 && b1.vout > b0.vout + 200, `a band bumper gives ${b0.deep.toFixed(0)} px and snaps back harder with kick (${b0.vout.toFixed(0)} → ${b1.vout.toFixed(0)} px/s)`);
+  // a fast ball is out of the band within a step, and used to miss its kick
+  const missed = [];
+  for (let vin = 300; vin <= 3000; vin += 90) {
+    const s = PRESETS.blank(), b = newPart(s, 'band', 500, 600); b.pts = [[440, 600], [560, 600]]; b.tension = 1; b.kick = 400;
+    const w = new World(compile(s), { seed: 1 }), o = w.addBall(500, 560, 'free'); o.vy = vin; let kicks = 0;
+    for (let k = 0; k < 90; k++) { w.step(DT); kicks += w.events.filter(e => e.type === 'kick').length; w.events.length = 0; }
+    if (kicks !== 1) missed.push(vin);
+  }
+  ok(!missed.length, `the kick comes once however hard the band is hit (missed at ${missed.join(', ') || 'no speed'})`);
   ok(weak.nan + strong.nan + r.nan === 0, 'no lost numbers');
 }
 
@@ -1033,6 +1042,7 @@ function runParts(build, secs, n = 0, seed = 3, onStep = null) {
     'machines/portal-loop.rhoadswork.json',
     'machines/scale-strings.rhoadswork.json',
     'machines/ode-to-joy.rhoadswork.json',
+    'machines/two-marbles.rhoadswork.json',
   ];
   const shipped = [PRESETS.summer(), ...exampleFiles.map(f => deserialize(fs.readFileSync(path.join(ROOT, f), 'utf8')))];
   let allSame = true;
@@ -1506,6 +1516,42 @@ for (const [name, make] of [
 {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace(/\r\n/g, '\n');
   ok(stamped(html) === html, 'index.html carries the version of every script (if not: node test/stamp.mjs)');
+}
+
+// ---- 51. Two Marbles: a duet that stays together
+{
+  const duet = deserialize(fs.readFileSync(path.join(ROOT, 'machines/two-marbles.rhoadswork.json'), 'utf8')), DL = compile(duet), tick = 60 / duet.beat.bpm / 4, LOOP = 160;
+  const TUNE = ('A4 C5 E5 D5 E5 C5 B4 A4 C5 F5 E5 F5 C5 A4 G4 C5 E5 G5 E5 D5 C5 B4 ' +
+    'E5 A5 G5 E5 C5 D5 C5 F5 A5 G5 F5 C5 E5 G5 C6 B5 G5 E5 D5 G5 B5 A5 G5 D5 A5').split(' ');
+  let tunes = true, drums = true, worst = 0, late = 0, tricks = true;
+  for (const seed of [1, 7, 42]) {
+    const w = new World(DL, { seed }); w.populate(duet.balls);
+    const loops = Array.from({ length: 3 }, () => ({ tune: [], kick: 0, snare: 0, bass: 0, harp: 0, portal: 0, spawn: 0 }));
+    for (let k = 0; k < Math.round(3 * LOOP * tick / DT); k++) {
+      w.step(DT); const t = w.time / tick, L = loops[Math.min(2, Math.floor((t + 0.5) / LOOP))], at = t % LOOP;
+      for (const e of w.events) {
+        if (e.type === 'spawn') { L.spawn++; late = Math.max(late, Math.min(at, LOOP - at)); }
+        if (e.type === 'harp' || e.type === 'portal') L[e.type]++;
+        if (e.type !== 'hit' || (at > 144.5 && at < LOOP - 0.5)) continue;   // after the last note they tumble out
+        const id = eventPart(e, DL.owner), v = DL.voices[id] || {}, note = v.note ?? e.note;
+        worst = Math.max(worst, Math.abs(t - Math.round(t)) * tick);
+        if (v.name === 'kick' || v.name === 'snare') L[v.name]++;
+        else if (note >= 60) L.tune.push(noteName(note));
+        else if (v.name !== 'tom' && note) L.bass++;
+      }
+      w.events.length = 0;
+    }
+    for (const L of loops) {
+      if (L.tune.join(' ') !== TUNE.join(' ')) tunes = false;
+      if (L.kick !== 31 || L.snare !== 31 || L.bass !== 16) drums = false;
+      if (L.harp !== 8 || L.portal !== 1 || L.spawn !== 2) tricks = false;
+    }
+  }
+  ok(tunes, `two marbles play all ${TUNE.length} notes of the duet in order, every time round`);
+  ok(drums, 'and every kick, snare and bass note under it');
+  ok(tricks, 'by way of a harp and a portal, and both are let go again on the bar');
+  ok(worst <= 0.015 && late < 0.1, `nothing is off the grid (worst ${(worst * 1000).toFixed(1)} ms)`);
+  ok(duet.parts.every(p => CATALOG.includes(p.type)) && new Set(duet.parts.map(p => p.type)).size >= 9, `all of it from the parts menu, ${new Set(duet.parts.map(p => p.type)).size} kinds of part`);
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nPASS');

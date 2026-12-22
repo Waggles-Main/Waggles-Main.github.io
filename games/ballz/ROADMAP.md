@@ -137,7 +137,7 @@ B1 and B3 above, with their tests.
 |---|---|
 | **Many saved machines** (Done): each with a name and thumbnail; autosave writes to the open machine's own slot, never over another (B2) | M |
 | Share link (Done): the machine compressed into the URL (`#m=`); it opens running, with a Remix button. Over 8,000 chars, falls back to file export. | M |
-| Showcase (Done): Summer Fantasy plus four small demos (`machines/`: striker-tune, flipper-pinball, portal-loop, scale-strings) | M |
+| Showcase (Done): George Rhoads Sculpture plus small demos (`machines/`: striker-tune, flipper-pinball, portal-loop, scale-strings; later ode-to-joy and two-marbles) | M |
 | Bad or old save files (Done): plain error messages, schema v2 migration, and v1 retired-forms fixture | S |
 
 ### M4. Make music on purpose (P0: it's the point) — Done

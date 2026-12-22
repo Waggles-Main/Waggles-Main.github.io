@@ -62,7 +62,8 @@ function load(scene, { balls, warm } = {}) {
   app.layout = compile(forCompile(scene));
   const w = new World(app.layout, { seed: (Math.random() * 1e9) | 0 });
   w.populate(Math.max(minBalls(), Math.min(MAX_BALLS, balls ?? scene.balls ?? 0)));
-  const secs = warm ?? (scene.origin === 'summer' ? 22 : scene.parts.length ? 3 : 0);
+  // opened a few seconds in, so it is already busy; but a tune starts at its first note
+  const secs = warm ?? (scene.origin === 'summer' ? 22 : scene.parts.length && !(scene.beat && scene.beat.on) ? 3 : 0);
   for (let k = 0; k < secs / DT; k++) { w.step(DT); w.events.length = 0; }
   app.world = w; app.follow = null; app.held = null;
   sound.setMix(mixOf(scene));
@@ -765,6 +766,13 @@ const EXAMPLES = [
     blurb: 'A tribute to his ball machines: chain lift, spirals, harp, levers, bells and chime.',
     tag: 'Showcase',
     preset: true,
+  },
+  {
+    id: 'two-marbles',
+    file: 'machines/two-marbles.rhoadswork.json',
+    name: 'Two Marbles',
+    blurb: 'A slow reggaeton duet. One marble bounces the tune while the other rolls through the drums, then they swap and land the last note together.',
+    tag: 'Duet',
   },
   {
     id: 'striker-tune',

@@ -504,7 +504,10 @@ export async function run(SF) {
 
   // The tab keeps the game's name after a machine is renamed
   try {
-    const el = document.getElementById('m-name'); app.load(PRESETS.starter(), { balls: 2, warm: 0 });
+    const el = document.getElementById('m-name'), timed = PRESETS.starter(); timed.beat = { on: true, bpm: 120, bar: 4, sub: 4, from: null };
+    app.load(PRESETS.starter(), { balls: 2 }); const busy = app.world.time; app.load(timed, { balls: 2 });
+    ok(busy > 2 && app.world.time < 0.2, `opening: a machine on the beat starts at its first note (${app.world.time.toFixed(2)} s in), others mid-performance (${busy.toFixed(2)} s)`);
+    app.load(PRESETS.starter(), { balls: 2, warm: 0 });
     el.value = 'Tab test'; el.onchange({ target: el });
     ok(document.title === 'Tab test — Ballz' && app.scene.name === 'Tab test', `title: a renamed machine shows as "${document.title}"`);
   } catch (err) {

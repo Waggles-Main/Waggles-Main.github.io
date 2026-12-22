@@ -1447,8 +1447,9 @@ export class World {
       this.events.push({ type: 'hit', x: qx, y: qy, speed: -vn, mat: mat.mat, id: mat.id || (rotor && rotor.id), part: mat._part, note: mat.note, snd: mat.snd, ball: b.mat });
     }
     if (mem && -vn > mem.vin) mem.vin = -vn;
-    // a band bumper snaps back as the ball leaves it: harder than it went in
-    if (mat.kick && mem && !mem.kicked && vn > 0 && pen < 2 && mem.vin > 60) {
+    // a band bumper snaps back as the ball leaves it: harder than it went in.
+    // A fast ball is clear of it within a step, so that step counts too
+    if (mat.kick && mem && !mem.kicked && vn > 0 && pen < Math.max(2, vn * DT * 1.05) && mem.vin > 60) {
       mem.kicked = true;
       this.events.push({ type: 'kick', x: qx, y: qy, id: mat.id, speed: mem.vin, ball: b.mat });
       const k = mat.kick / Math.sqrt(b.m);
