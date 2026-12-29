@@ -5,9 +5,10 @@ deliberate). GitHub Pages serves these files exactly as they are.
 
 ```
   index.html        home, three doors
-  games/index.html  the games list: Ballz and AlphaBoss
+  games/index.html  the games list: Ballz, AlphaBoss and Goopers
   games/ballz/            the ball machine (see its README)
   games/summer-fantasy/   its old address: only forwards to games/ballz/
+  games/goopers/          the squid race, one file
   concepts.html     comic viewer   <- data/comics.json  + images/comics/
   art.html          art gallery    <- data/art.json     + images/art/
   css/site.css      all styling
@@ -37,6 +38,10 @@ vanilla ES modules, Canvas 2D, Web Audio, no build step and no sound files.
 Its physics has a headless stress test:
 `node games/ballz/test/stress.mjs --minutes 10` must print PASS, and
 `node games/ballz/test/scene.mjs` checks the editor's part system.
+
+`/games/goopers/` is Goopers: a squid race on goop. One `index.html` with
+everything in it. It loads three.js 0.149 and two fonts from CDNs, and the
+goop is drawn by shaders that take a few seconds to prepare on a first visit.
 
 `/AlphaBoss/` is a separate repository (`Waggles-Main/AlphaBoss`) and GitHub
 Pages serves it at that path automatically once this repo owns the domain.
