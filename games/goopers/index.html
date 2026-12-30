@@ -176,6 +176,8 @@ const TUNE=[
 ['frng','Color split',0,2,1,'A blink of split colors at the edges on the biggest hits'],
 ['shock','Shock rings',0,2,1,'Rings that race out over the goop from hard landings, breaches and punches'],
 ['liv','Squid life',0,2,1,'How much the eyes look around, squint and pop, and how loosely the tentacles whip'],
+['tlen','Tentacle length',.4,2.5,1,'How long the ribbon tentacles trail behind every squid. Looks only'],
+['twid','Tentacle width',.4,2.5,1,'How wide the ribbons are. Low is string, high is streamers. Looks only'],
 ['snd','Splash sounds',0,2,1,'Loudness of plunges, breaches, landings, wind and the roar inside a barrel'],
 ['Goop'],
 ['tall','Wall height',.4,1.5,1,'Height of both waves. Changes while you ride'],
@@ -972,13 +974,41 @@ async function brew(k){if(BREW[k])return;BREW[k]=1;busy++;const [r,m]=k.split('/
 const tidy=()=>{const k=key5();if(READY[k]&&READY[k]!==1){ren.getContext().deleteProgram(READY[k]);READY[k]=1}};
 let litR=null;const pour=()=>{const k=key5(),ok=!!READY[k];$('mix').hidden=ok;$('mix').textContent='Mixing '+MATS[MAT].n+'…';if(LITE){litG.visible=MAP==5&&!NOL;quad.visible=!litG.visible}if(ok&&quad.visible)quad.material=mk(MAP,MAP==5?0:MAT);else if(!ok)brew(k);if(LITE&&litR!=(litR=litG.visible)){aq=litR?.8:.4;size()}fresh()};
 if(LITE)liteMake();const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),mk(0,0));quad.frustumCulled=false;quad.renderOrder=-5;scene.add(quad);
-const M=(c,o)=>new THREE.MeshPhongMaterial({color:c,shininess:90,specular:'#888',...o}),SG=new THREE.SphereGeometry(1,28,20),add=(p,g,m,x,y,z,a,b,c)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.scale.set(a,b??a,c??a);p.add(o);return o},M4=new THREE.Matrix4(),TN=7,TL=8;
+const M=(c,o)=>new THREE.MeshPhongMaterial({color:c,shininess:90,specular:'#888',...o}),SG=new THREE.SphereGeometry(1,28,20),add=(p,g,m,x,y,z,a,b,c)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.scale.set(a,b??a,c??a);p.add(o);return o},M4=new THREE.Matrix4(),TN=7,TR=19;
+// a tentacle is a soft flat ribbon: TR rows of 8 points around a thin oval. The two rims take the squid's second color
+const RRC=[[-1,0,-1,0],[-.74,1,-.22,.97],[0,1.25,0,1],[.74,1,.22,.97],[1,0,1,0],[.74,-1,.22,-.97],[0,-1.25,0,-1],[-.74,-1,-.22,-.97]];
+function ribbons(mb,ma){const g=new THREE.BufferGeometry(),at=()=>{const a=new THREE.BufferAttribute(new Float32Array(TN*TR*24),3);a.setUsage(THREE.DynamicDrawUsage);return a},ix=[];g.setAttribute('position',at());g.setAttribute('normal',at());
+ // shading that never changes: darker where they leave the body and on the underside, so folds and overlaps show
+ {const a=new Float32Array(TN*TR*24);for(let i=0,w=0;i<TN;i++)for(let j=0;j<TR;j++)for(let c=0;c<8;c++){const v=(.5+.42*ss(0,.4,j/(TR-1)))*(c>4?.62:1)*(i%2?.86:1);a[w++]=v;a[w++]=v;a[w++]=v}g.setAttribute('color',new THREE.BufferAttribute(a,3))}
+ [[1,2,5,6],[7,0,3,4]].forEach((cs,m)=>{const s=ix.length;for(let i=0;i<TN;i++)for(let r=0;r<TR-1;r++)for(const c of cs){const a=(i*TR+r)*8+c,b=(i*TR+r)*8+(c+1)%8;ix.push(a,a+8,b,b,a+8,b+8)}g.addGroup(s,ix.length-s,m)});
+ g.setIndex(ix);// same color objects as the body, so a new goop's outfit reaches the ribbons too
+ const mr=mb.clone();mr.color=mb.color;mr.emissive=mb.emissive;mr.vertexColors=true;mr.emissiveIntensity=.12;const o=new THREE.Mesh(g,[mr,ma]);o.frustumCulled=false;return o}
+const RPT=new Float32Array(TR*3),RAT=[0,3,6,10,14,18];
+// how: speed pushes the ribbons straight, a jump opens them like a parachute, a dive pulls them tight
+function flowRibbons(L,r,h,dt){const P=L.te.geometry.attributes.position,N=L.te.geometry.attributes.normal,p=P.array,n=N.array,k=1-Math.exp(-dt*70);
+ // a tug at the root travels down to the tip, so a turn runs along the ribbon as a wave
+ const o=L.ro??=Array.from({length:TR},()=>[h.ox,h.oy,h.oz]);o[0]=[h.ox,h.oy,h.oz];for(let j=TR-1;j>0;j--)for(let c=0;c<3;c++)o[j][c]+=(o[j-1][c]-o[j][c])*k;
+ const wet=r.m=='thru',up=1-Math.exp(-dt*45),e=M4.makeRotationFromQuaternion(L.g.quaternion).elements,gp=L.g.position,G=L.g.scale.x,lf=L.rl??=new Float32Array(TN*6);
+ let w=0;for(let i=0;i<TN;i++){const f=(i/(TN-1)-.5)*2,lg=T.tlen*(1+.2*Math.cos(i*2.3)),ph=i*1.3;
+  for(let j=0;j<TR;j++){const q=j/(TR-1),q2=q*Math.sqrt(q),a=now*9-q*6.4+ph,s=q*h.wig,[ox,oy,oz]=o[j];
+   RPT[j*3]=f*(.42+q*1.3*Math.min(1,T.tlen))*(r.dv?.7:1)*(1+.95*h.apx*q)*(1-.3*h.str*q)+Math.sin(a)*s*.17-h.vu*.03*q*q*h.wig+ox*q2;
+   RPT[j*3+1]=.52-Math.sin(q*1.7)*.24+Math.sin(a*.83+1.1)*s*.24+(h.on?0:q*.4)+oy*q2+.35*h.apx*q;
+   RPT[j*3+2]=.25+q*3.5*lg*(r.dv?1.25:1)*(1+h.str)*(1-.3*h.apx)+oz*q2}
+  // lie on top of the goop: feel for it at five places along the ribbon and lift whatever would sink in
+  for(let k=1;k<6;k++){const a=RAT[k]*3,x=RPT[a]*G,y=RPT[a+1]*G,z=RPT[a+2]*G,m=i*6+k;let v=0;if(!wet){let yy=y;for(let t=0;t<2;t++){const d=solid(gp.x+e[0]*x+e[4]*yy+e[8]*z,gp.y+e[1]*x+e[5]*yy+e[9]*z,-(gp.z+e[2]*x+e[6]*yy+e[10]*z));if(d<.2)yy+=.2-d}v=Math.min(3.2,yy-y)/G}lf[m]+=(v-lf[m])*(v>lf[m]?up:up*.35)}
+  for(let k=1,j=1;k<6;k++)for(const a=RAT[k-1],b=RAT[k];j<=b;j++){const t=(j-a)/(b-a);RPT[j*3+1]+=lf[i*6+k-1]*(1-t)+lf[i*6+k]*t}
+  for(let j=0;j<TR;j++){const q=j/(TR-1),A=Math.max(0,j-1)*3,B=Math.min(TR-1,j+1)*3;let tx=RPT[B]-RPT[A],ty=RPT[B+1]-RPT[A+1],tz=RPT[B+2]-RPT[A+2],l=Math.hypot(tx,ty,tz)||1;tx/=l;ty/=l;tz/=l;
+   // flat side up at the root, then it rolls gently from face to face on the way down
+   let sx=1-tx*tx,sy=-tx*ty,sz=-tx*tz;l=Math.hypot(sx,sy,sz)||1;sx/=l;sy/=l;sz/=l;const ux=ty*sz-tz*sy,uy=tz*sx-tx*sz,uz=tx*sy-ty*sx,tw=-f*.5*q+Math.sin(now*3.4-q*4.2+i*1.9)*1.15*q*(.55+.45*h.wig),c=Math.cos(tw),s=Math.sin(tw),ax=sx*c+ux*s,ay=sy*c+uy*s,az=sz*c+uz*s,bx=ux*c-sx*s,by=uy*c-sy*s,bz=uz*c-sz*s;
+   const e=Math.sqrt(Math.max(0,1-q*q*q)),W=T.twid*(.12+.15*ss(0,.45,q))*e,H=.045*e*Math.min(1.3,Math.sqrt(T.twid)),x=RPT[j*3],y=RPT[j*3+1],z=RPT[j*3+2];
+   for(const v of RRC){const a=v[0]*W,b=v[1]*H;p[w]=x+ax*a+bx*b;p[w+1]=y+ay*a+by*b;p[w+2]=z+az*a+bz*b;n[w]=ax*v[2]+bx*v[3];n[w+1]=ay*v[2]+by*v[3];n[w+2]=az*v[2]+bz*v[3];w+=3}}}
+ P.needsUpdate=N.needsUpdate=true}
 function squid(col,acc){const g=new THREE.Group(),bd=new THREE.Group(),hd=new THREE.Group(),mb=M(col,{emissive:col,emissiveIntensity:.18}),ma=M(acc,{emissive:acc,emissiveIntensity:.25}),mw=M('#fff'),mk=M('#170a2c'),ms=M('#fff',{emissive:'#554'}),ey=[];g.add(bd);bd.add(hd);hd.position.y=.95;
  add(hd,new THREE.LatheGeometry([[0,1.5],[.2,1.36],[.46,.95],[.68,.4],[.74,0],[.6,-.4],[.3,-.6],[0,-.65]].map(a=>new THREE.Vector2(...a)),28),mb,0,0,0,1);
  for(const d of[-1,1]){add(hd,SG,ma,d*.62,1.02,.05,.42,.2,.1).rotation.z=-d*.5;add(hd,SG,mb,d*.66,.12,-.2,.48,.5,.42);ey.push([add(hd,SG,mw,d*.8,.16,-.4,.42),add(hd,SG,mk,d*.92,.2,-.66,.25,.28,.18),d]);add(hd,SG,ma,d*.5,1.95,0,.17);const s=add(hd,SG,mb,d*.32,1.55,0,.055,.45,.055);s.rotation.z=-d*.45}
  for(let i=0;i<6;i++)add(hd,SG,ma,Math.sin(i*2.4)*.42,.1+i*.17,.55-i*.07,.1);
  add(bd,SG,ma,0,0,0,.95,.14,1.9);add(bd,SG,ms,0,.07,0,.16,.12,1.8);
- const te=new THREE.InstancedMesh(new THREE.SphereGeometry(1,10,8),mb,TN*TL);te.frustumCulled=false;bd.add(te);const wd=new THREE.Mesh(SG,M('#8ff',{transparent:true,opacity:.0,depthWrite:false}));wd.scale.setScalar(2.2);wd.position.y=.9;bd.add(wd);g.scale.setScalar(1.25);scene.add(g);return{g,bd,hd,te,wd,mb,ma,ms,ey,ex:0,eh:0,bt:2,bl:0,fr:0,sq:0,pit:0,rol:0,yaw:0,g0:0}}
+ const te=ribbons(mb,ma);bd.add(te);const wd=new THREE.Mesh(SG,M('#8ff',{transparent:true,opacity:.0,depthWrite:false}));wd.scale.setScalar(2.2);wd.position.y=.9;bd.add(wd);g.scale.setScalar(1.25);scene.add(g);return{g,bd,hd,te,wd,mb,ma,ms,ey,ex:0,eh:0,bt:2,bl:0,fr:0,sq:0,pit:0,rol:0,yaw:0,g0:0}}
 const mB=new THREE.Matrix4(),qT=new THREE.Quaternion(),a3=()=>new THREE.Vector3(),vx=a3(),vy=a3(),vz=a3(),v3=a3(),qR=new THREE.Quaternion(),eR=new THREE.Euler();
 const basis=(u,f)=>{vy.set(u[0],u[1],-u[2]);vz.set(-f[0],-f[1],f[2]);vx.crossVectors(vy,vz).normalize();vz.crossVectors(vx,vy);mB.makeBasis(vx,vy,vz)};
 function pose(L,r,dt){const on=r.m=='on',vu=r.w*7,f=r.f,u0=mad(r.n,f,-dot(r.n,f)),u=len(u0)<.05?(L.u||[0,1,0]):norm(u0);L.u=u;L.wd.material.opacity+=((r.m=='thru'&&!r.duck?.38:0)-L.wd.material.opacity)*(1-Math.exp(-dt*(r.m=='thru'?18:5)));L.wd.visible=L.wd.material.opacity>.01;basis(u,f);
@@ -987,7 +1017,7 @@ function pose(L,r,dt){const on=r.m=='on',vu=r.w*7,f=r.f,u0=mad(r.n,f,-dot(r.n,f)
  // the eyes: look into turns and up at crests, squint when it is fast or tense, pop open when it is scary, and blink
  {L.fr*=Math.exp(-dt*2.2);const wd=clamp(Math.max(L.fr,((r.slip||0)-.25)*1.6,!on&&(r.air||0)>.8?.7:0),0,1),sq=wd>.35?0:clamp(Math.max(r.dv?.42:0,(r.pop||0)*.6,ss(82,98,r.v)*.45),0,1),ke=1-Math.exp(-dt*10);L.ex+=(clamp((r.w||0)*.075,-.15,.15)-L.ex)*ke;L.eh+=(clamp(V[1]*.007,-.09,.13)-L.eh)*ke;L.eo=(L.eo||0)+(wd-(L.eo||0))*(1-Math.exp(-dt*22));L.es=(L.es||0)+(sq-(L.es||0))*ke;if((L.bt-=dt)<0){L.bt=1.8+Math.random()*3.6;L.bl=.14}L.bl-=dt;const jt=L.eo>.5?Math.sin(now*83)*.018*lv:0,op=(L.bl>0&&L.eo<.4?.12:1)*(1-.52*L.es*lv);for(const[a,b,d]of L.ey){a.scale.set(.42*(1+.24*L.eo*lv),Math.max(.05,.42*(1+.34*L.eo*lv)*op),.42);b.scale.set(.25*(1-.22*L.eo*lv),Math.max(.03,.28*(1-.12*L.eo*lv)*op),.18);b.position.set(d*.92+L.ex*lv+jt,.2+L.eh*lv+jt*.6,-.66-.05*L.eo*lv)}}qT.setFromRotationMatrix(mB);qR.setFromEuler(eR.set(.72*Math.tanh(r.pit*T.rock*T.nose/.72)+(T.arcmode&&r.m=='air'&&r.ap!=null?r.ap-Math.asin(clamp(f[1],-1,1)):0)+(T.jsmode&&r.ln!=null?(on?.17:.3)*T.trim*r.ln-.13*(r.og||0)*(on?1:0)+clamp((r.hv||0)*.018,-.2,.2):0),-vu*.012-(r.yw||0),clamp(r.rol*T.rock,-.6,.6)-vu*(on?.026:.034)+(r.m=='thru'?r.duck?Math.min(6.283,r.thruT*13):r.thruT*16:0),'YXZ'));qT.multiply(qR);L.g.quaternion.slerp(qT,1-Math.exp(-dt*(on?20:13)));
  L.sq*=Math.exp(-dt*9);L.dp=(L.dp||0)+((r.ud||0)*T.subD+(r.bog||0)*.95-(L.dp||0))*(1-Math.exp(-dt*16));const sit=.1-Math.max(0,L.sq)*.45-L.dp;const s=clamp(1-L.sq*.45-(r.dv?.22:0)+(on?0:clamp(r.V[1]*.008,-.05,.2)),.5,1.3);L.g.position.set(r.p[0]+u[0]*sit,r.p[1]+u[1]*sit,-r.p[2]-u[2]*sit);L.hd.scale.set(1/Math.sqrt(s),s,1/Math.sqrt(s));L.hd.rotation.z=-vu*.012;[L.jig,L.jv]=spring(L.jig||0,L.jv||0,0,30,dt);L.hd.rotation.x=(r.dv?-.6:-.15)+L.jig;
- for(let i=0;i<TN;i++){const f=(i/(TN-1)-.5)*2;for(let j=0;j<TL;j++){const q=j/(TL-1),w=Math.sin(now*11-j*.8+i*1.3)*q*.2*wig,q2=q*Math.sqrt(q),R=.25*(1-q*.6)*(j==TL-1?1.4:1);M4.makeScale(R,R,R);M4.setPosition(f*(.45+q*1.1)*(r.dv?.7:1)*(1+.95*apx*q)*(1-.3*str*q)+w*.5-vu*.03*q*q*wig+ox*q2,.5-Math.sin(q*1.7)*.35+w*.5+(on?0:q*.4)+oy*q2+.35*apx*q,.3+q*2.1*(r.dv?1.25:1)*(1+str)*(1-.3*apx)+oz*q2);L.te.setMatrixAt(i*TL+j,M4)}}L.te.instanceMatrix.needsUpdate=true}
+ if(L.g.visible)flowRibbons(L,r,{ox,oy,oz,apx,str,wig,vu,on},dt)}
 
 
 const S=squid('#ff7a1a','#fff04a'),SV=squid('#2fe08a','#f6ff5a');SV.g.visible=false;
