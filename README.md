@@ -5,10 +5,11 @@ deliberate). GitHub Pages serves these files exactly as they are.
 
 ```
   index.html        home, three doors
-  games/index.html  the games list: Ballz, AlphaBoss and Goopers
+  games/index.html  the games list: Ballz, AlphaBoss, Goopers and Pet Sitter
   games/ballz/            the ball machine (see its README)
   games/summer-fantasy/   its old address: only forwards to games/ballz/
   games/goopers/          the squid race, one file
+  games/pet-sitter/       the pet sitting game, built files only
   concepts.html     comic viewer   <- data/comics.json  + images/comics/
   art.html          art gallery    <- data/art.json     + images/art/
   css/site.css      all styling
@@ -42,6 +43,14 @@ Its physics has a headless stress test:
 `/games/goopers/` is Goopers: a squid race on goop. One `index.html` with
 everything in it. It loads three.js 0.149 and two fonts from CDNs, and the
 goop is drawn by shaders that take a few seconds to prepare on a first visit.
+
+`/games/pet-sitter/` is Pet Sitter: look after cats, dogs and bunnies, and every
+job is a mini game. Unlike the others it has a build step, and only the built
+files are here, so do not edit them by hand. To update it, run
+`npm run build:site` in the Pet Sitter project, then replace `index.html` and
+`assets/` with what is in its `dist-site/`. It loads nothing from other sites.
+Progress is saved in the player's browser under `pet-sitter-v1`, so keep that
+name or everyone loses their cats.
 
 `/AlphaBoss/` is a separate repository (`Waggles-Main/AlphaBoss`) and GitHub
 Pages serves it at that path automatically once this repo owns the domain.

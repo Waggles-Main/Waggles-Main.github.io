@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pet Sitter &mdash; Daddy Waggles</title>
+<meta name="description" content="A cozy 3D pet-sitting game. Take bookings from the neighbors, look after mischievous cats, dogs and bunnies of every size, and play a secret mini game for every job: feeding, petting, brushing, treats, dress up, photos, laser, hide and seek. Earn coins, decorate the room, fill a scrapbook.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M5 4l6 5h10l6-5v14a11 10 0 0 1-22 0z' fill='%23f5a052' stroke='%233b2042' stroke-width='2'/><circle cx='12' cy='17' r='2' fill='%233b2042'/><circle cx='20' cy='17' r='2' fill='%233b2042'/></svg>">
+  <script type="module" crossorigin src="./assets/index-DQcGPwjZ.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BCF0xxnD.css">
+</head>
+<body>
+<canvas id="stage" aria-label="The studio, with your guests in it"></canvas>
+<a id="back" href="/games/" aria-label="Back to games" title="Games">&larr;</a>
+<div id="hud"></div>
+<div id="loading"><h1>Pet Sitter</h1><p>Fluffing the guests…</p></div>
+<noscript>Pet Sitter needs JavaScript to run.</noscript>
+<script>
+// A typo in one of the data files stops the game before it starts, so say what it was.
+addEventListener('error', (e) => {
+  if (e.message) document.querySelector('#loading p').textContent = 'The pets would not come out. ' + e.message.replace(/^Uncaught (Error: )?/, '')
+})
+</script>
+</body>
+</html>
