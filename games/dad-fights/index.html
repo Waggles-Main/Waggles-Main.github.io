@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dad Fights &mdash; Daddy Waggles</title>
+<meta name="description" content="Dad Fights: a fighting game for out-of-shape dads. Put your face on one, pick how much gut he is working with, and punch a friend off the deck before you run out of breath.">
+<meta property="og:title" content="Dad Fights">
+<meta property="og:description" content="A fighting game for out-of-shape dads. Put your face on one, pick how much gut he is working with, and punch a friend off the deck before you run out of breath.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://www.daddywaggles.com/games/dad-fights/">
+<meta name="theme-color" content="#1c0d08">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>👊</text></svg>">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Cinzel:wght@700;900&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="home">
+
+<canvas id="game" aria-label="Two dads fighting"></canvas>
+
+<section id="home">
+  <div class="corner"><button id="soundHome" class="small"></button><a class="small" href="/games/">Games</a></div>
+  <h1 data-t="DAD FIGHTS">DAD FIGHTS</h1>
+  <div class="counter">
+    <p>Stretch your face over a middle-aged fighter, choose how much gut he’s working with, and knock your friends off the deck.</p>
+    <nav>
+      <button id="goBuild" class="big">Build your dad</button>
+      <button id="goPick" class="big">Fight</button>
+      <button id="goLadder" class="big">Climb the ladder</button>
+      <button id="goHelp" class="big plain">How to fight</button>
+    </nav>
+  </div>
+</section>
+
+<section id="build" class="cloth">
+  <header class="bar"><button class="small" data-go="home">Home</button><h2>Your dads</h2><button class="small" id="addCode">Add a friend’s dad</button></header>
+  <div id="roster" class="scroll"></div>
+  <div class="bench">
+    <div class="stand">
+      <canvas id="preview" aria-label="Your dad. Drag to turn him round."></canvas>
+      <button id="testMove" class="small">Throw a punch</button>
+      <div id="stats"></div>
+    </div>
+    <div class="tools">
+      <div id="tabs" role="tablist" aria-label="Customize"></div>
+      <div id="panel" role="tabpanel"></div>
+      <footer>
+        <button id="fightHim" class="go">Take him to a fight</button>
+        <button id="shareDad">Copy his fighter code</button>
+        <button id="cloneDad">Duplicate</button>
+        <button id="dropDad">Delete</button>
+      </footer>
+    </div>
+  </div>
+</section>
+
+<section id="pick" class="cloth">
+  <header class="bar"><button class="small" data-go="home">Home</button><h2>Pick your fighters</h2><button class="small" data-go="build">Edit dads</button></header>
+  <div class="corners">
+    <button id="cornerA" class="corner-card red" aria-label="Red corner"><canvas></canvas><b></b><em></em><span>Red corner: you</span></button>
+    <strong>vs</strong>
+    <button id="cornerB" class="corner-card gold" aria-label="Yellow corner"><canvas></canvas><b></b><em></em><span></span></button>
+  </div>
+  <div class="sheet">
+    <h3 id="pickFor"></h3>
+    <div id="grid"></div>
+    <div class="setup">
+      <fieldset id="oppSet"><legend>Yellow corner is</legend><div class="seg" id="opp"></div></fieldset>
+      <fieldset id="levelSet"><legend>Computer’s effort</legend><div class="seg" id="level"></div></fieldset>
+      <fieldset><legend>Where</legend><div class="places" id="places"></div></fieldset>
+    </div>
+    <button id="startFight" class="big go">Fight</button>
+  </div>
+</section>
+
+<section id="ladder" class="cloth">
+  <header class="bar"><button class="small" data-go="home">Home</button><h2>The ladder</h2><button class="small" id="ladderReset">Start over</button></header>
+  <div class="sheet two">
+    <div><h3>Your fighter</h3><div id="ladderGrid"></div><p id="ladderNote"></p><button id="ladderGo" class="big go"></button></div>
+    <ol id="rungs"></ol>
+  </div>
+</section>
+
+<section id="fight">
+  <button id="pause" class="small">Pause</button>
+  <div id="pad" aria-label="Touch controls">
+    <div id="stick"><i></i><span class="n">Sidestep</span><span class="s">Sidestep</span></div>
+    <div id="acts"><button data-k="g">Block</button><button data-k="sp">Special</button><button data-k="bump">Gut bump</button><button data-k="hay">Haymaker</button><button data-k="grab">Grapple</button><button data-k="jab">Jab</button></div>
+  </div>
+</section>
+
+<dialog id="dlg"><div id="dlgBody"></div></dialog>
+<div id="toast" role="status"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="dad.js"></script>
+<script src="ps1.js"></script>
+<script src="model.js"></script>
+<script src="arena.js"></script>
+<script src="audio.js"></script>
+<script src="fight.js"></script>
+<script src="moves.js"></script>
+<script src="view.js"></script>
+<script src="crew.js"></script>
+<script src="ui.js"></script>
+<noscript>Dad Fights needs JavaScript to run.</noscript>
+</body>
+</html>
