@@ -5,11 +5,12 @@ deliberate). GitHub Pages serves these files exactly as they are.
 
 ```
   index.html        home, three doors
-  games/index.html  the games list: Ballz, AlphaBoss, Goopers and Pet Sitter
+  games/index.html  the games list: Ballz, AlphaBoss, Goopers, Pet Sitter and Survival Island
   games/ballz/            the ball machine (see its README)
   games/summer-fantasy/   its old address: only forwards to games/ballz/
   games/goopers/          the squid race, one file
   games/pet-sitter/       the pet sitting game, built files only
+  games/survival-island/  the couch co-op game, one packed file
   concepts.html     comic viewer   <- data/comics.json  + images/comics/
   art.html          art gallery    <- data/art.json     + images/art/
   css/site.css      all styling
@@ -51,6 +52,11 @@ files are here, so do not edit them by hand. To update it, run
 `assets/` with what is in its `dist-site/`. It loads nothing from other sites.
 Progress is saved in the player's browser under `pet-sitter-v1`, so keep that
 name or everyone loses their cats.
+
+`/games/survival-island/` is Survival Island: couch co-op for one to four
+players. One `index.html`, packed from its own project with `npm run single`.
+Never edit it here: change the project, pack it, copy the file over. Saves and
+recorded voices stay in the browser of whoever plays.
 
 `/AlphaBoss/` is a separate repository (`Waggles-Main/AlphaBoss`) and GitHub
 Pages serves it at that path automatically once this repo owns the domain.
